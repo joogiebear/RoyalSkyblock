@@ -136,6 +136,8 @@ public final class AspIslandWorldService implements IslandWorldService {
 
     // longest wait for an emptied world's chunks and entities to unload before saving anyway
     private static final int RELEASE_MAX_TICKS = 100;
+    // wall-clock fallback for when a reload cancels the tick checks; well past RELEASE_MAX_TICKS even at low TPS
+    private static final long RELEASE_TIMEOUT_SECONDS = 15L;
 
     // Main thread: unload every chunk of an empty world, then complete once nothing is
     // loaded or after RELEASE_MAX_TICKS. Entities unload a little after their chunks, so this waits for both.
@@ -158,13 +160,31 @@ public final class AspIslandWorldService implements IslandWorldService {
             }
             awaitRelease(world, released, 0);
         });
-        // a reload cancels the plugin's tasks, which would leave the check below waiting forever
-        return released.completeOnTimeout(null, RELEASE_MAX_TICKS * 50L + 1000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+        // a reload cancels the plugin's tasks, which would leave the check below waiting forever. The fallback
+        // completes on the main thread, never while a chunk there is still unloading, so the save can't overlap one.
+        java.util.concurrent.CompletableFuture.delayedExecutor(RELEASE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                .execute(() -> {
+                    if (released.isDone()) {
+                        return;
+                    }
+                    try {
+                        Bukkit.getScheduler().runTask(plugin, () -> released.complete(null));
+                    } catch (RuntimeException disabled) {
+                        released.complete(null);   // plugin disabled: no main thread left to wait for
+                    }
+                });
+        return released;
     }
 
     // one-shot tasks, one tick apart: not a repeating task, which /is reload would cancel for good
     private void awaitRelease(World world, CompletableFuture<Void> released, int waited) {
-        boolean empty = world.getLoadedChunks().length == 0 && world.getEntities().isEmpty();
+        boolean empty;
+        try {
+            empty = world.getLoadedChunks().length == 0 && world.getEntities().isEmpty();
+        } catch (RuntimeException gone) {
+            released.complete(null);   // the world went away meanwhile (an island delete): nothing left to wait for
+            return;
+        }
         if (released.isDone() || empty || waited >= RELEASE_MAX_TICKS || !world.getPlayers().isEmpty()) {
             released.complete(null);
             return;
