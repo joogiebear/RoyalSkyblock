@@ -146,6 +146,20 @@ public final class AspIslandWorldService implements IslandWorldService {
     }
 
     @Override
+    public java.util.List<String> loadedWorldNames() {
+        if (asp == null || loader == null) {
+            return java.util.List.of();
+        }
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (SlimeWorldInstance instance : asp.getLoadedWorlds()) {
+            if (instance.getLoader() == loader) {     // ours only: another plugin's slime worlds aren't ours to write
+                names.add(instance.getName());
+            }
+        }
+        return names;
+    }
+
+    @Override
     public boolean isLoaded(String worldName) {
         return asp != null && asp.getLoadedWorld(worldName) != null;
     }
