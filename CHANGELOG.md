@@ -1,3 +1,16 @@
+## 2026.50.0 - 2026-12-10
+
+### Fixes
+- unload an island's chunks and entities before the unload save (`9ff1f4c`)
+- minion slots upgrade no longer grants LuckPerms limits (`8703155`)
+- track the worlds the service loaded instead of comparing slime loaders (`6272410`)
+- save extension worlds (Gardens) at shutdown before the slime loader closes (`3b73315`)
+- review follow-ups for profile read errors and disabled upgrade tiers (`48fac00`)
+- refuse join/switch on profile read errors, keep cursor items on switch, no free upgrade skips (`2c218f8`)
+
+### Other
+- Unload save: fallback completes on the main thread; stop waiting if the world goes away (`235e19c`)
+
 ## 2026.42.0 - 2026-10-15
 
 ### Features
