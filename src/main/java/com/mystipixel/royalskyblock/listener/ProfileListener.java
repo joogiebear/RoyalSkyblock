@@ -39,7 +39,11 @@ public final class ProfileListener implements Listener {
                     Text.color(plugin.messages().raw("profile.still-saving", "server", stillSaving)));
             return;
         }
-        plugin.profiles().preload(event.getUniqueId());
+        if (!plugin.profiles().preload(event.getUniqueId())) {
+            // the database didn't answer: letting them in would load an empty slate over their real data
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                    Text.color(plugin.messages().raw("profile.load-failed")));
+        }
     }
 
     // The connection closed before the join (login denied, client dropped), so the preload was never

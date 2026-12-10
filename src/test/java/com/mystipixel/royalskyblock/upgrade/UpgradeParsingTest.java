@@ -7,6 +7,7 @@ import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 // The two parsers that turn upgrades.yml text into numbers. A wrong answer is silent: a cost that
 // parses to zero makes an upgrade free, and a zero duration makes a three-day wait instant.
@@ -35,11 +36,13 @@ class UpgradeParsingTest {
         assertEquals(90, UpgradeManager.parseTime("90"));
     }
 
-    // nonsense must not throw inside config loading; a bad duration reads as instant
+    // nonsense must not throw inside config loading, and must not read as instant: -1 disables the tier
     @Test
-    void survivesNonsense() {
-        assertEquals(0, UpgradeManager.parseTime("soon"));
-        assertEquals(0, UpgradeManager.parseTime("d"));
+    void flagsNonsense() {
+        assertEquals(-1, UpgradeManager.parseTime("soon"));
+        assertEquals(-1, UpgradeManager.parseTime("d"));
+        assertEquals(-1, UpgradeManager.parseTime("4x"));
+        assertEquals(-1, UpgradeManager.parseTime("-5m"));
     }
 
     private Cost cost(String yaml) {
@@ -78,5 +81,13 @@ class UpgradeParsingTest {
     @Test
     void treatsAMissingCostAsFree() {
         assertEquals(0, cost("value: 1").amount());
+    }
+
+    // a typo is not free: null disables the tier
+    @Test
+    void rejectsACostThatIsNotANumber() {
+        assertNull(cost("cost: 5k coins"));
+        assertNull(cost("cost:\n  currency: coins\n  amount: lots"));
+        assertNull(cost("cost: -50 coins"));
     }
 }

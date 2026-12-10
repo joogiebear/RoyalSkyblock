@@ -51,6 +51,8 @@ public final class ProfileManager {
     // online players' profile ids in list order, until when that list is trusted; menus and tab-complete
     private final Map<UUID, ProfileList> profileLists = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> listing = ConcurrentHashMap.newKeySet();
+    // joined while the database couldn't be read: kicked, and nothing they carry is saved over their rows
+    private final java.util.Set<UUID> refused = ConcurrentHashMap.newKeySet();
     // per player, raised whenever their list is dropped, so a read that started before the change is not kept
     private final Map<UUID, Long> listChanges = new ConcurrentHashMap<>();
     private static final long PROFILE_LIST_TTL_MILLIS = 30_000L;
@@ -376,6 +378,9 @@ public final class ProfileManager {
     }
 
     public @Nullable UUID getActiveProfileId(UUID player) {
+        if (refused.contains(player)) {
+            return null;   // kicked on join: their profile isn't loaded, and must not be cached or saved over
+        }
         UUID cached = activeProfile.get(player);
         if (cached != null) {
             return cached;
@@ -402,7 +407,12 @@ public final class ProfileManager {
         if (known != null && known.until() > now) {
             return known.profileId();
         }
-        UUID stored = storage.getActiveProfile(player);
+        UUID stored;
+        try {
+            stored = storage.getActiveProfile(player);
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            return null;   // placeholders and eco reads: no answer this time, and nothing cached
+        }
         if (offlineActive.size() >= OFFLINE_ACTIVE_MAX) {
             offlineActive.values().removeIf(entry -> entry.until() <= now);
             if (offlineActive.size() >= OFFLINE_ACTIVE_MAX) {
@@ -534,13 +544,14 @@ public final class ProfileManager {
     /**
      * Read a joining player's profiles and saved state before they enter the world. Called from
      * {@code AsyncPlayerPreLoginEvent}, off the main thread. Best-effort: if it fails or never runs,
-     * {@link #handleJoin} loads synchronously.
+     * {@link #handleJoin} loads synchronously. False when the database couldn't be read: the login should be
+     * refused, since loading on join would hit the same error.
      */
-    public void preload(UUID uuid) {
+    public boolean preload(UUID uuid) {
         try {
             List<Profile> profiles = storage.getProfilesByOwner(uuid);
             UUID active = storage.getActiveProfile(uuid);
-            Profile coop = joinedCoop(uuid, active, profiles, storage::getProfile);
+            Profile coop = joinedCoop(uuid, active, profiles, storage::findProfile);
             ProfileData data = null;
             Island island = null;
             if (coop != null) {
@@ -553,11 +564,17 @@ public final class ProfileManager {
                 island = storage.getIslandByProfile(resolved);
             }
             preloaded.put(uuid, new Preloaded(profiles, active, coop, data, storage.getCoopPayouts(uuid), island));
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            preloaded.remove(uuid);
+            plugin.getLogger().severe("Refusing login for " + uuid + ": " + e.getMessage() + ": "
+                    + (e.getCause() != null ? e.getCause().getMessage() : ""));
+            return false;
         } catch (Exception e) {
             preloaded.remove(uuid);
             plugin.getLogger().warning("Profile preload failed for " + uuid
                     + "; falling back to loading on join: " + e.getMessage());
         }
+        return true;
     }
 
     private boolean debug() {
@@ -574,6 +591,27 @@ public final class ProfileManager {
 
     /** On join: ensure the player has a profile, then load its state onto them. Main thread. */
     public void handleJoin(Player player) {
+        refused.remove(player.getUniqueId());   // a quit that never arrived must not block this session's saves
+        try {
+            join(player);
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            // Their rows couldn't be read. Loading nothing and saving on quit would write the empty slate over
+            // the real rows (or hand a returning player a brand-new profile), so send them away untouched.
+            UUID uuid = player.getUniqueId();
+            refused.add(uuid);
+            activeProfile.remove(uuid);
+            plugin.getLogger().severe("Could not load " + player.getName() + "'s profile: " + e.getMessage() + ": "
+                    + (e.getCause() != null ? e.getCause().getMessage() : "") + ". They were kicked; nothing was saved.");
+            player.kick(com.mystipixel.royalskyblock.util.Text.color(plugin.messages().raw("profile.load-failed")));
+        }
+    }
+
+    /** True if the player was kicked on join because their profile couldn't be read. */
+    public boolean refused(UUID player) {
+        return refused.contains(player);
+    }
+
+    private void join(Player player) {
         UUID uuid = player.getUniqueId();
         Preloaded ready = preloaded.remove(uuid);
         if (ready != null) {
@@ -623,7 +661,17 @@ public final class ProfileManager {
         }
         List<Profile> profiles = storage.getProfilesByOwner(uuid);
         UUID active = storage.getActiveProfile(uuid);
-        Profile coop = joinedCoop(uuid, active, profiles, this::getProfile);
+        Profile coop = joinedCoop(uuid, active, profiles, id -> {
+            Profile cached = profileCache.get(id);
+            if (cached != null) {
+                return cached;
+            }
+            Profile loaded = storage.findProfile(id);
+            if (loaded != null) {
+                cacheProfile(loaded);
+            }
+            return loaded;
+        });
 
         if (profiles.isEmpty() && coop == null) {
             Profile created = createDefaultProfile(player);
@@ -695,7 +743,15 @@ public final class ProfileManager {
     }
 
     private void quit(Player player, boolean shuttingDown) {
-        UUID active = getActiveProfileId(player.getUniqueId());
+        UUID active = null;
+        if (!refused.remove(player.getUniqueId())) {
+            try {
+                active = getActiveProfileId(player.getUniqueId());
+            } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+                plugin.getLogger().severe("Could not save " + player.getName() + " on quit: " + e.getMessage()
+                        + ". Their stored rows are kept as they were.");
+            }
+        }
         if (shuttingDown) {
             if (active != null) {
                 state.save(player, active);
@@ -730,6 +786,9 @@ public final class ProfileManager {
      * Skips a player whose profile isn't loaded yet rather than querying for it. Main thread.
      */
     public void autosave(Player player) {
+        if (refused.contains(player.getUniqueId())) {
+            return;
+        }
         UUID active = activeProfile.get(player.getUniqueId());
         if (active != null) {
             state.saveInBackground(player, active);
@@ -743,6 +802,9 @@ public final class ProfileManager {
      */
     public boolean requestSave(Player player) {
         UUID uuid = player.getUniqueId();
+        if (refused.contains(uuid)) {
+            return false;
+        }
         if (!activeProfile.containsKey(uuid)) {
             return false;
         }
@@ -819,7 +881,13 @@ public final class ProfileManager {
      * player is at the profile cap.
      */
     public CompletableFuture<Profile> createProfile(Player player, Gamemode gamemode, @Nullable String name) {
-        List<Profile> existing = storage.getProfilesByOwner(player.getUniqueId());
+        List<Profile> existing;
+        try {
+            existing = storage.getProfilesByOwner(player.getUniqueId());
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            plugin.getLogger().severe(e.getMessage() + ": " + (e.getCause() != null ? e.getCause().getMessage() : ""));
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.storage")));
+        }
         int max = plugin.conf().getInt("profiles.max-profiles", 3);
         if (existing.size() >= max) {
             return CompletableFuture.failedFuture(
@@ -855,12 +923,33 @@ public final class ProfileManager {
             return CompletableFuture.completedFuture(true);
         }
 
+        // read the target first: if it fails, nothing has been saved or switched yet
+        ProfileData targetData;
+        try {
+            targetData = state.savedData(targetId, uuid);
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            plugin.getLogger().severe("Could not switch " + player.getName() + " to profile " + targetId + ": "
+                    + e.getMessage() + ": " + (e.getCause() != null ? e.getCause().getMessage() : ""));
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.storage")));
+        }
+
+        // Items on the cursor and in the crafting grid aren't part of the inventory contents, so they would ride
+        // along to the next profile. Closing the view puts them back into the inventory before it is saved.
+        player.closeInventory();
+        org.bukkit.inventory.ItemStack carried = player.getItemOnCursor();
+        if (!carried.isEmpty()) {
+            player.setItemOnCursor(null);
+            for (org.bukkit.inventory.ItemStack left : player.getInventory().addItem(carried).values()) {
+                player.getWorld().dropItem(player.getLocation(), left);
+            }
+        }
+
         if (current != null) {
             state.saveQueued(player, current);
         }
         storage.setActiveProfile(uuid, targetId);
         activeProfile.put(uuid, targetId);
-        state.load(player, targetId);
+        state.load(player, targetId, targetData != null ? targetData : ProfileData.fresh());
         deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
 
         // take them to the target island (creating it if this profile has never had one)
@@ -984,7 +1073,13 @@ public final class ProfileManager {
             if (online != null) {
                 plugin.messages().send(online, "coop.profile-deleted", "profile", target.name());
             }
-            owePayout(member.uuid(), target.id());
+            try {
+                owePayout(member.uuid(), target.id());
+            } catch (RuntimeException e) {
+                // one member's failure must not leave the rest without a payout record
+                plugin.getLogger().severe("Coop payout for " + member.uuid() + " from deleted profile " + target.id()
+                        + " ran into an error: " + e.getMessage());
+            }
         }
     }
 
@@ -1220,7 +1315,15 @@ public final class ProfileManager {
         }
         // any open menu was drawn for the profile they lost; a kick arrives from outside the GUI, so close it
         online.closeInventory();
-        List<Profile> owned = storage.getProfilesByOwner(player);
+        List<Profile> owned;
+        try {
+            owned = storage.getProfilesByOwner(player);
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            // they can't stay on a coop they are no longer in; their quit save goes into the coop row (kept for
+            // the payout), and their next join lands them on one of their own profiles
+            kickOffCoop(online, e);
+            return;
+        }
         // A player with no other profile gets a fresh one to land on, where their coop payout is delivered.
         // Avoid Ironman (no outside help) unless they own nothing else and have no room for another profile.
         UUID landing = owned.stream()
@@ -1232,7 +1335,21 @@ public final class ProfileManager {
             int max = plugin.conf().getInt("profiles.max-profiles", 3);
             landing = owned.size() < max ? createDefaultProfile(online).id() : owned.get(0).id();
         }
-        switchProfile(online, landing);
+        switchProfile(online, landing).whenComplete((ok, error) -> {
+            if (error != null && online.isOnline()) {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (online.isOnline() && profileId.equals(activeProfile.get(online.getUniqueId()))) {
+                        kickOffCoop(online, error);
+                    }
+                });
+            }
+        });
+    }
+
+    private void kickOffCoop(Player online, Throwable why) {
+        plugin.getLogger().severe("Could not move " + online.getName() + " off a coop they left: " + why.getMessage()
+                + ". They were kicked and land on their own profile next time they join.");
+        online.kick(com.mystipixel.royalskyblock.util.Text.color(plugin.messages().raw("profile.load-failed")));
     }
 
     // A member is off the coop: move them off it if they are on it, then pay out what was theirs. Their row
@@ -1278,6 +1395,14 @@ public final class ProfileManager {
             }
             String name = coop != null ? coop.name() : plugin.messages().raw("coop.former-coop");
             boolean settled = true;
+            ProfileData row;
+            try {
+                row = state.savedData(from, uuid);   // before paying anything, so a failed read pays nothing
+            } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+                plugin.getLogger().severe("Could not read " + player.getName() + "'s coop payout from " + from + ": "
+                        + e.getMessage() + "; it stays owed and is retried on next join.");
+                continue;
+            }
 
             double paid = plugin.bank().payOutAll(player, BankService.personalId(from, uuid),
                     plugin.messages().raw("bank.notes.coop-payout", "profile", name, "player", player.getName()));
@@ -1287,7 +1412,6 @@ public final class ProfileManager {
                 plugin.messages().send(player, "coop.payout-coins", "amount", plugin.bank().money(paid), "profile", name);
             }
 
-            ProfileData row = state.savedData(from, uuid);
             if (row != null) {
                 List<org.bukkit.inventory.ItemStack> items = state.itemsOf(row);
                 if (items == null) {

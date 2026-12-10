@@ -77,6 +77,15 @@ public interface Storage {
 
     @Nullable Profile getProfile(UUID id);
 
+    /**
+     * As {@link #getProfile}, but throws {@link StorageException} when the store can't answer, for the join
+     * paths where "no such profile" would move the player off their coop or make them a new profile.
+     */
+    default @Nullable Profile findProfile(UUID id) {
+        return getProfile(id);
+    }
+
+    /** Empty only when the player owns none. Throws {@link StorageException} when the store can't answer. */
     List<Profile> getProfilesByOwner(UUID owner);
 
     /** Profiles this player belongs to but does not own, i.e. coop membership. */
@@ -103,11 +112,15 @@ public interface Storage {
 
     boolean deleteProfile(UUID id);
 
-    /** Which profile the player is currently on, or null if they have never picked one. */
+    /**
+     * Which profile the player is currently on, or null if they have never picked one. Throws
+     * {@link StorageException} when the store can't answer.
+     */
     @Nullable UUID getActiveProfile(UUID player);
 
     void setActiveProfile(UUID player, UUID profileId);
 
+    /** Null only when there is no such row. Throws {@link StorageException} when the store can't answer. */
     @Nullable ProfileData getProfileData(UUID profileId, UUID playerUuid);
 
     boolean saveProfileData(UUID profileId, UUID playerUuid, ProfileData data);

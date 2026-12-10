@@ -13,9 +13,17 @@ public final class UpgradeDef {
     private final String description;
     private final UpgradeEffect effect;
     private final List<UpgradeTier> tiers; // index 0 = tier 1
+    // tiers above this can't be bought (a config value didn't parse), but islands that own them keep them
+    private final int purchasableTiers;
 
     public UpgradeDef(String key, String displayName, String icon, String description,
                       UpgradeEffect effect, List<UpgradeTier> tiers) {
+        this(key, displayName, icon, description, effect, tiers, tiers.size());
+    }
+
+    public UpgradeDef(String key, String displayName, String icon, String description,
+                      UpgradeEffect effect, List<UpgradeTier> tiers, int purchasableTiers) {
+        this.purchasableTiers = Math.max(0, Math.min(purchasableTiers, tiers.size()));
         this.key = key;
         this.displayName = displayName;
         this.icon = icon;
@@ -56,9 +64,14 @@ public final class UpgradeDef {
         return tiers.get(tierNumber - 1);
     }
 
-    /** The next tier after {@code currentTier} (0 = none purchased), or {@code null} if maxed. */
+    /** Whether a tier may be bought or skipped: false past a tier whose config didn't parse. */
+    public boolean canBuy(int tierNumber) {
+        return tierNumber >= 1 && tierNumber <= purchasableTiers;
+    }
+
+    /** The next tier after {@code currentTier} (0 = none purchased), or {@code null} if maxed or not for sale. */
     public @Nullable UpgradeTier nextTier(int currentTier) {
-        return tier(currentTier + 1);
+        return canBuy(currentTier + 1) ? tier(currentTier + 1) : null;
     }
 
     /** The effect value at {@code currentTier}, or 0 if nothing purchased yet. */
