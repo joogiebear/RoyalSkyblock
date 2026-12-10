@@ -536,6 +536,16 @@ public final class SqlStorage implements Storage {
     }
 
     public @Nullable Profile getProfile(UUID id) {
+        return loadProfile(id, false);
+    }
+
+    @Override
+    public @Nullable Profile findProfile(UUID id) {
+        return loadProfile(id, true);
+    }
+
+    // strict: a failed read throws instead of answering "no such profile"
+    private @Nullable Profile loadProfile(UUID id, boolean strict) {
         String sql = "SELECT id, owner, name, gamemode, created_at, reward_level, version FROM profiles WHERE id = ?";
         Profile profile;
         // Release this connection before looking up the island: that query opens its own, and nesting on
@@ -550,6 +560,9 @@ public final class SqlStorage implements Storage {
                 loadMembers(c, profile);
             }
         } catch (SQLException e) {
+            if (strict) {
+                throw new StorageException("Could not load profile " + id, e);
+            }
             logger.severe("Could not load profile " + id + ": " + e.getMessage());
             return null;
         }

@@ -77,6 +77,14 @@ public interface Storage {
 
     @Nullable Profile getProfile(UUID id);
 
+    /**
+     * As {@link #getProfile}, but throws {@link StorageException} when the store can't answer, for the join
+     * paths where "no such profile" would move the player off their coop or make them a new profile.
+     */
+    default @Nullable Profile findProfile(UUID id) {
+        return getProfile(id);
+    }
+
     /** Empty only when the player owns none. Throws {@link StorageException} when the store can't answer. */
     List<Profile> getProfilesByOwner(UUID owner);
 

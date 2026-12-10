@@ -378,6 +378,9 @@ public final class ProfileManager {
     }
 
     public @Nullable UUID getActiveProfileId(UUID player) {
+        if (refused.contains(player)) {
+            return null;   // kicked on join: their profile isn't loaded, and must not be cached or saved over
+        }
         UUID cached = activeProfile.get(player);
         if (cached != null) {
             return cached;
@@ -548,7 +551,7 @@ public final class ProfileManager {
         try {
             List<Profile> profiles = storage.getProfilesByOwner(uuid);
             UUID active = storage.getActiveProfile(uuid);
-            Profile coop = joinedCoop(uuid, active, profiles, storage::getProfile);
+            Profile coop = joinedCoop(uuid, active, profiles, storage::findProfile);
             ProfileData data = null;
             Island island = null;
             if (coop != null) {
@@ -588,6 +591,7 @@ public final class ProfileManager {
 
     /** On join: ensure the player has a profile, then load its state onto them. Main thread. */
     public void handleJoin(Player player) {
+        refused.remove(player.getUniqueId());   // a quit that never arrived must not block this session's saves
         try {
             join(player);
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
@@ -657,7 +661,17 @@ public final class ProfileManager {
         }
         List<Profile> profiles = storage.getProfilesByOwner(uuid);
         UUID active = storage.getActiveProfile(uuid);
-        Profile coop = joinedCoop(uuid, active, profiles, this::getProfile);
+        Profile coop = joinedCoop(uuid, active, profiles, id -> {
+            Profile cached = profileCache.get(id);
+            if (cached != null) {
+                return cached;
+            }
+            Profile loaded = storage.findProfile(id);
+            if (loaded != null) {
+                cacheProfile(loaded);
+            }
+            return loaded;
+        });
 
         if (profiles.isEmpty() && coop == null) {
             Profile created = createDefaultProfile(player);
@@ -772,6 +786,9 @@ public final class ProfileManager {
      * Skips a player whose profile isn't loaded yet rather than querying for it. Main thread.
      */
     public void autosave(Player player) {
+        if (refused.contains(player.getUniqueId())) {
+            return;
+        }
         UUID active = activeProfile.get(player.getUniqueId());
         if (active != null) {
             state.saveInBackground(player, active);
@@ -785,6 +802,9 @@ public final class ProfileManager {
      */
     public boolean requestSave(Player player) {
         UUID uuid = player.getUniqueId();
+        if (refused.contains(uuid)) {
+            return false;
+        }
         if (!activeProfile.containsKey(uuid)) {
             return false;
         }
@@ -1053,7 +1073,13 @@ public final class ProfileManager {
             if (online != null) {
                 plugin.messages().send(online, "coop.profile-deleted", "profile", target.name());
             }
-            owePayout(member.uuid(), target.id());
+            try {
+                owePayout(member.uuid(), target.id());
+            } catch (RuntimeException e) {
+                // one member's failure must not leave the rest without a payout record
+                plugin.getLogger().severe("Coop payout for " + member.uuid() + " from deleted profile " + target.id()
+                        + " ran into an error: " + e.getMessage());
+            }
         }
     }
 
@@ -1289,7 +1315,15 @@ public final class ProfileManager {
         }
         // any open menu was drawn for the profile they lost; a kick arrives from outside the GUI, so close it
         online.closeInventory();
-        List<Profile> owned = storage.getProfilesByOwner(player);
+        List<Profile> owned;
+        try {
+            owned = storage.getProfilesByOwner(player);
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            // they can't stay on a coop they are no longer in; their quit save goes into the coop row (kept for
+            // the payout), and their next join lands them on one of their own profiles
+            kickOffCoop(online, e);
+            return;
+        }
         // A player with no other profile gets a fresh one to land on, where their coop payout is delivered.
         // Avoid Ironman (no outside help) unless they own nothing else and have no room for another profile.
         UUID landing = owned.stream()
@@ -1301,7 +1335,21 @@ public final class ProfileManager {
             int max = plugin.conf().getInt("profiles.max-profiles", 3);
             landing = owned.size() < max ? createDefaultProfile(online).id() : owned.get(0).id();
         }
-        switchProfile(online, landing);
+        switchProfile(online, landing).whenComplete((ok, error) -> {
+            if (error != null && online.isOnline()) {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (online.isOnline() && profileId.equals(activeProfile.get(online.getUniqueId()))) {
+                        kickOffCoop(online, error);
+                    }
+                });
+            }
+        });
+    }
+
+    private void kickOffCoop(Player online, Throwable why) {
+        plugin.getLogger().severe("Could not move " + online.getName() + " off a coop they left: " + why.getMessage()
+                + ". They were kicked and land on their own profile next time they join.");
+        online.kick(com.mystipixel.royalskyblock.util.Text.color(plugin.messages().raw("profile.load-failed")));
     }
 
     // A member is off the coop: move them off it if they are on it, then pay out what was theirs. Their row

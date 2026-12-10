@@ -132,7 +132,7 @@ public final class UpgradeManager {
      */
     public CompletableFuture<PurchaseResult> start(Player player, Island island, UpgradeDef def) {
         int current = island.upgradeTier(def.key());
-        UpgradeTier next = current >= def.maxTier() ? null : def.tier(current + 1);
+        UpgradeTier next = current >= def.maxTier() ? null : def.nextTier(current);
         if (next == null) {
             return done(PurchaseResult.MAXED);
         }
@@ -197,7 +197,7 @@ public final class UpgradeManager {
             }
             UpgradeTier target = def.tier(pu.targetTier());
             // no skip-cost means the wait can't be skipped (the menu doesn't offer it), not that skipping is free
-            if (target == null || target.skipCost().isFree()) {
+            if (target == null || !def.canBuy(pu.targetTier()) || target.skipCost().isFree()) {
                 return done(PurchaseResult.NOT_SKIPPABLE);
             }
             Cost skipCost = target.skipCost();
@@ -358,6 +358,7 @@ public final class UpgradeManager {
             }
             UpgradeEffect effect = UpgradeEffect.fromString(sec.getString("effect"), UpgradeEffect.RADIUS);
             List<UpgradeTier> tiers = new ArrayList<>();
+            int purchasable = -1;   // set at the first tier whose cost or time didn't parse
             ConfigurationSection tiersSec = sec.getConfigurationSection("tiers");
             if (tiersSec != null) {
                 int n = 1;
@@ -374,20 +375,23 @@ public final class UpgradeManager {
                         plugin.getLogger().warning(where + "'time: " + t.getString("time")
                                 + "' is not a duration: expected e.g. 30m, 4h or 2d.");
                     }
-                    if (cost == null || skipCost == null || time < 0) {
-                        // a typo must not make a tier free or instant: stop the track here until it is fixed
-                        plugin.getLogger().warning(where + "disabled, along with any tier after it, until the value"
-                                + " above is fixed. Players can still reach tier " + (n - 1) + ".");
-                        break;
+                    if ((cost == null || skipCost == null || time < 0) && purchasable < 0) {
+                        // a typo must not make a tier free or instant: nothing from here up is for sale until it
+                        // is fixed, but islands that already own these tiers keep their effect
+                        purchasable = n - 1;
+                        plugin.getLogger().warning(where + "can't be bought, along with any tier after it, until"
+                                + " the value above is fixed. Islands that already have it keep it.");
                     }
-                    tiers.add(new UpgradeTier(n, t.getDouble("value"), cost, skipCost,
-                            time, List.copyOf(t.getStringList("unlock-commands"))));
+                    tiers.add(new UpgradeTier(n, t.getDouble("value"),
+                            cost != null ? cost : new Cost("", 0), skipCost != null ? skipCost : new Cost("", 0),
+                            Math.max(0, time), List.copyOf(t.getStringList("unlock-commands"))));
                     n++;
                 }
             }
             upgrades.put(key.toLowerCase(Locale.ROOT),
                     new UpgradeDef(key.toLowerCase(Locale.ROOT), sec.getString("display-name", key),
-                            sec.getString("icon", "grass_block"), sec.getString("description", ""), effect, tiers));
+                            sec.getString("icon", "grass_block"), sec.getString("description", ""), effect, tiers,
+                            purchasable < 0 ? tiers.size() : purchasable));
         }
     }
 

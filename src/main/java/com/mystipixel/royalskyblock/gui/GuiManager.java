@@ -317,7 +317,23 @@ public final class GuiManager implements Listener {
             canvas.setItem(slot, profileIcon(profile, active, template.text()));
             canvas.putAction(slot, (viewer, right) -> {
                 viewer.closeInventory();
-                plugin.profiles().switchProfile(viewer, profile.id());
+                plugin.profiles().switchProfile(viewer, profile.id()).whenComplete((ok, error) -> {
+                    if (error == null) {
+                        return;
+                    }
+                    Throwable cause = error;
+                    while (cause.getCause() != null) {
+                        cause = cause.getCause();
+                    }
+                    String why = cause instanceof com.mystipixel.royalskyblock.message.ReasonException reason
+                            ? plugin.messages().raw(reason.reason())
+                            : plugin.messages().raw("profile.errors.storage");
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        if (viewer.isOnline()) {
+                            plugin.messages().send(viewer, "profile.switch-failed", "error", why);
+                        }
+                    });
+                });
             });
         }
     }
@@ -528,7 +544,7 @@ public final class GuiManager implements Listener {
             ph.put("time_left", formatDuration(pending.secondsLeft(System.currentTimeMillis())));
             var t = def.tier(pending.targetTier());
             lore = "entry.lore-upgrading";
-            if (t != null && !t.skipCost().isFree()) {
+            if (t != null && def.canBuy(pending.targetTier()) && !t.skipCost().isFree()) {
                 ph.put("skip_cost", plugin.currency().format(t.skipCost()));
                 lore = "entry.lore-upgrading-skippable";
             }
