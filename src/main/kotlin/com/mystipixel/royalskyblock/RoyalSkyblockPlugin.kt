@@ -597,8 +597,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
                 }
             }
         }
-        logger.info("Shutdown save: $savedPlayers player(s), $savedIslands island(s)"
-            + (if (savedOther > 0) ", $savedOther extension world(s)." else "."))
+        logger.info("Shutdown save: $savedPlayers player(s), $savedIslands island(s), $savedOther extension world(s).")
 
         // Let queued background writes finish before the pool they write to is closed. Queued autosaves taken
         // before the saves above are skipped, not written over them.

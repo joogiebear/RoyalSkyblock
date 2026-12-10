@@ -34,6 +34,8 @@ public final class AspIslandWorldService implements IslandWorldService {
 
     private AdvancedSlimePaperAPI asp;
     private SaveTrackingLoader loader;
+    // every world this service created or loaded and has not unloaded or deleted: what it saves at shutdown
+    private final java.util.Set<String> ownWorlds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public AspIslandWorldService(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
@@ -63,7 +65,11 @@ public final class AspIslandWorldService implements IslandWorldService {
                 // create the empty in-memory world off-thread...
                 .supplyAsync(() -> asp.createEmptyWorld(worldName, false, props, loader), async)
                 // ...load it into the server on the main thread...
-                .thenCompose(slime -> onMain(() -> asp.loadWorld(slime, true)))
+                .thenCompose(slime -> onMain(() -> {
+                    SlimeWorldInstance instance = asp.loadWorld(slime, true);
+                    ownWorlds.add(worldName);
+                    return instance;
+                }))
                 // ...then persist the fresh world (awaited, so a later delete/unload can't race the save) before
                 // handing back the Bukkit world. If that save fails the world is unloaded and the create fails.
                 .thenCompose(instance -> CompletableFuture
@@ -89,7 +95,11 @@ public final class AspIslandWorldService implements IslandWorldService {
                         throw new RuntimeException("Failed to read island world '" + worldName + "'", e);
                     }
                 }, async)
-                .thenCompose(slime -> onMain(() -> asp.loadWorld(slime, true)))
+                .thenCompose(slime -> onMain(() -> {
+                    SlimeWorldInstance instance = asp.loadWorld(slime, true);
+                    ownWorlds.add(worldName);
+                    return instance;
+                }))
                 .thenApply(SlimeWorldInstance::getBukkitWorld);
     }
 
@@ -127,6 +137,7 @@ public final class AspIslandWorldService implements IslandWorldService {
                 throw new IllegalStateException("Bukkit refused to unload island world '" + worldName
                         + "' (players still in it?)");
             }
+            ownWorlds.remove(worldName);
             return null;
         }));
     }
@@ -150,10 +161,11 @@ public final class AspIslandWorldService implements IslandWorldService {
         if (asp == null || loader == null) {
             return java.util.List.of();
         }
+        // ours only: another plugin's slime worlds aren't ours to write
         java.util.List<String> names = new java.util.ArrayList<>();
-        for (SlimeWorldInstance instance : asp.getLoadedWorlds()) {
-            if (instance.getLoader() == loader) {     // ours only: another plugin's slime worlds aren't ours to write
-                names.add(instance.getName());
+        for (String name : ownWorlds) {
+            if (asp.getLoadedWorld(name) != null) {
+                names.add(name);
             }
         }
         return names;
