@@ -126,8 +126,11 @@ public final class AspIslandWorldService implements IslandWorldService {
         if (instance == null) {
             return CompletableFuture.completedFuture(null);
         }
+        // Let the world's chunks and entities unload first, as a normal world unload would: plugins persist entity
+        // state in EntitiesUnloadEvent (EcoMinions stamps when each minion went idle, which its offline catch-up
+        // pays from), and a save taken before that misses it.
         CompletableFuture<Void> saved = save
-                ? CompletableFuture.runAsync(() -> save(instance), async)
+                ? releaseChunks(instance.getBukkitWorld()).thenRunAsync(() -> save(instance), async)
                 : CompletableFuture.completedFuture(null);
         return saved.thenCompose(ignored -> onMain(() -> {
             World world = instance.getBukkitWorld();
@@ -140,6 +143,64 @@ public final class AspIslandWorldService implements IslandWorldService {
             ownWorlds.remove(worldName);
             return null;
         }));
+    }
+
+    // longest wait for an emptied world's chunks and entities to unload before saving anyway
+    private static final int RELEASE_MAX_TICKS = 100;
+    // wall-clock fallback for when a reload cancels the tick checks; well past RELEASE_MAX_TICKS even at low TPS
+    private static final long RELEASE_TIMEOUT_SECONDS = 15L;
+
+    // Main thread: unload every chunk of an empty world, then complete once nothing is
+    // loaded or after RELEASE_MAX_TICKS. Entities unload a little after their chunks, so this waits for both.
+    private CompletableFuture<Void> releaseChunks(World world) {
+        CompletableFuture<Void> released = new CompletableFuture<>();
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            try {
+                if (!world.getPlayers().isEmpty()) {
+                    released.complete(null);   // someone walked in: the unload below refuses anyway
+                    return;
+                }
+                for (org.bukkit.Chunk chunk : world.getLoadedChunks()) {
+                    chunk.unload(true);
+                }
+            } catch (RuntimeException e) {
+                plugin.getLogger().warning("Could not unload the chunks of '" + world.getName()
+                        + "' before saving it: " + e.getMessage());
+                released.complete(null);
+                return;
+            }
+            awaitRelease(world, released, 0);
+        });
+        // a reload cancels the plugin's tasks, which would leave the check below waiting forever. The fallback
+        // completes on the main thread, never while a chunk there is still unloading, so the save can't overlap one.
+        java.util.concurrent.CompletableFuture.delayedExecutor(RELEASE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                .execute(() -> {
+                    if (released.isDone()) {
+                        return;
+                    }
+                    try {
+                        Bukkit.getScheduler().runTask(plugin, () -> released.complete(null));
+                    } catch (RuntimeException disabled) {
+                        released.complete(null);   // plugin disabled: no main thread left to wait for
+                    }
+                });
+        return released;
+    }
+
+    // one-shot tasks, one tick apart: not a repeating task, which /is reload would cancel for good
+    private void awaitRelease(World world, CompletableFuture<Void> released, int waited) {
+        boolean empty;
+        try {
+            empty = world.getLoadedChunks().length == 0 && world.getEntities().isEmpty();
+        } catch (RuntimeException gone) {
+            released.complete(null);   // the world went away meanwhile (an island delete): nothing left to wait for
+            return;
+        }
+        if (released.isDone() || empty || waited >= RELEASE_MAX_TICKS || !world.getPlayers().isEmpty()) {
+            released.complete(null);
+            return;
+        }
+        Bukkit.getScheduler().runTaskLater(plugin, () -> awaitRelease(world, released, waited + 1), 1L);
     }
 
     @Override
