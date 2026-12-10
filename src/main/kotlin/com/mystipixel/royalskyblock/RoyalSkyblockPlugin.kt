@@ -580,7 +580,24 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
                 }
             }
         }
-        logger.info("Shutdown save: $savedPlayers player(s), $savedIslands island(s).")
+        // Worlds an extension loaded through the service (RoyalGarden's gardens) aren't islands, and an
+        // extension's own disable runs after the loader below is closed, so save them here too.
+        var savedOther = 0
+        if (worlds != null) {
+            for (name in worlds.loadedWorldNames()) {
+                val world = server.getWorld(name)
+                if (world != null && islands?.getIslandByWorld(world) != null) {
+                    continue // saved above
+                }
+                try {
+                    worlds.saveIslandNow(name)
+                    savedOther++
+                } catch (e: Exception) {
+                    logger.warning("Failed to save world $name on shutdown: ${e.message}")
+                }
+            }
+        }
+        logger.info("Shutdown save: $savedPlayers player(s), $savedIslands island(s), $savedOther extension world(s).")
 
         // Let queued background writes finish before the pool they write to is closed. Queued autosaves taken
         // before the saves above are skipped, not written over them.

@@ -53,6 +53,14 @@ public interface IslandWorldService {
     /** Permanently delete an island world from the data source. Unloads it first if loaded. */
     CompletableFuture<Void> deleteIsland(String worldName);
 
+    /**
+     * Every world this service loaded or created that is loaded right now, islands or not (extensions such as
+     * RoyalGarden load their own worlds through it). Saved at shutdown, before the data source closes.
+     */
+    default java.util.List<String> loadedWorldNames() {
+        return java.util.List.of();
+    }
+
     /** Whether the named island world is currently loaded on this server. */
     boolean isLoaded(String worldName);
 
