@@ -38,7 +38,7 @@ public final class UpgradeManager {
 
     /** Outcome of a start/skip purchase attempt. */
     public enum PurchaseResult {
-        STARTED, COMPLETED, MAXED, IN_PROGRESS, NOT_IN_PROGRESS, CANT_AFFORD, TIER_CHANGED, FAILED
+        STARTED, COMPLETED, MAXED, IN_PROGRESS, NOT_IN_PROGRESS, NOT_SKIPPABLE, CANT_AFFORD, TIER_CHANGED, FAILED
     }
 
     // An instant tier is reserved like a timed one while the purchase is charged. Its row must not look
@@ -196,7 +196,11 @@ public final class UpgradeManager {
                 return done(PurchaseResult.NOT_IN_PROGRESS);
             }
             UpgradeTier target = def.tier(pu.targetTier());
-            Cost skipCost = target != null ? target.skipCost() : new Cost("", 0);
+            // no skip-cost means the wait can't be skipped (the menu doesn't offer it), not that skipping is free
+            if (target == null || target.skipCost().isFree()) {
+                return done(PurchaseResult.NOT_SKIPPABLE);
+            }
+            Cost skipCost = target.skipCost();
             if (!player.isOnline() || !plugin.currency().canAfford(player, skipCost)
                     || !plugin.currency().charge(player, skipCost)) {
                 return done(PurchaseResult.CANT_AFFORD);
@@ -362,9 +366,22 @@ public final class UpgradeManager {
                     if (t == null) {
                         break;
                     }
-                    tiers.add(new UpgradeTier(n, t.getDouble("value"),
-                            parseCost(t, "cost", plugin.getLogger()), parseCost(t, "skip-cost", plugin.getLogger()),
-                            parseTime(t.getString("time", "0")), List.copyOf(t.getStringList("unlock-commands"))));
+                    String where = "upgrades/" + key + ": tier " + n + ": ";
+                    Cost cost = parseCost(t, "cost", plugin.getLogger());
+                    Cost skipCost = parseCost(t, "skip-cost", plugin.getLogger());
+                    long time = parseTime(t.getString("time", "0"));
+                    if (time < 0) {
+                        plugin.getLogger().warning(where + "'time: " + t.getString("time")
+                                + "' is not a duration: expected e.g. 30m, 4h or 2d.");
+                    }
+                    if (cost == null || skipCost == null || time < 0) {
+                        // a typo must not make a tier free or instant: stop the track here until it is fixed
+                        plugin.getLogger().warning(where + "disabled, along with any tier after it, until the value"
+                                + " above is fixed. Players can still reach tier " + (n - 1) + ".");
+                        break;
+                    }
+                    tiers.add(new UpgradeTier(n, t.getDouble("value"), cost, skipCost,
+                            time, List.copyOf(t.getStringList("unlock-commands"))));
                     n++;
                 }
             }
@@ -500,15 +517,31 @@ public final class UpgradeManager {
         plugin.borders().applyToWorld(world);
     }
 
-    // A tier's cost, compact or as a block; 0 alone means free:
+    // A tier's cost, compact or as a block; 0 alone (or no key at all) means free, and null means the value is
+    // not a cost, which disables the tier:
     //   cost: 5000 coins        cost:
     //                             currency: coins
     //                             amount: 5000
     // static and taking a logger so both config shapes can be tested without a plugin instance
-    static Cost parseCost(ConfigurationSection tier, String key, java.util.logging.Logger log) {
+    static @Nullable Cost parseCost(ConfigurationSection tier, String key, java.util.logging.Logger log) {
         ConfigurationSection c = tier.getConfigurationSection(key);
         if (c != null) {
-            return new Cost(c.getString("currency", "coins"), c.getDouble("amount", 0));
+            Object amount = c.get("amount");
+            if (amount != null && !(amount instanceof Number)) {
+                try {
+                    Double.parseDouble(String.valueOf(amount).trim());
+                } catch (NumberFormatException notANumber) {
+                    log.warning("upgrades: '" + key + ".amount: " + amount + "' is not a number.");
+                    return null;
+                }
+            }
+            double value = amount instanceof Number number ? number.doubleValue()
+                    : amount == null ? 0 : Double.parseDouble(String.valueOf(amount).trim());
+            if (!Double.isFinite(value) || value < 0) {
+                log.warning("upgrades: '" + key + ".amount: " + amount + "' must be 0 or more.");
+                return null;
+            }
+            return new Cost(c.getString("currency", "coins"), value);
         }
         String compact = tier.getString(key);
         if (compact == null || compact.isBlank()) {
@@ -519,14 +552,17 @@ public final class UpgradeManager {
         try {
             amount = Double.parseDouble(parts[0]);
         } catch (NumberFormatException notANumber) {
-            log.warning("upgrades.yml: '" + key + ": " + compact
-                    + "' is not a cost: expected e.g. '5000 coins'. Treating as free.");
-            return new Cost("", 0);
+            log.warning("upgrades: '" + key + ": " + compact + "' is not a cost: expected e.g. '5000 coins'.");
+            return null;
+        }
+        if (!Double.isFinite(amount) || amount < 0) {
+            log.warning("upgrades: '" + key + ": " + compact + "' must be 0 or more.");
+            return null;
         }
         return new Cost(parts.length > 1 ? parts[1].trim() : "coins", amount);
     }
 
-    /** Parse {@code 2d} / {@code 4h} / {@code 30m} / {@code 45s} / {@code 0} into seconds. */
+    /** Parse {@code 2d} / {@code 4h} / {@code 30m} / {@code 45s} / {@code 0} into seconds; -1 if it isn't one. */
     static long parseTime(String raw) {
         if (raw == null || raw.isBlank()) {
             return 0;
@@ -541,14 +577,18 @@ public final class UpgradeManager {
                 return Long.parseLong(s);
             }
             long n = Long.parseLong(s.substring(0, s.length() - 1));
+            if (n < 0) {
+                return -1;
+            }
             return switch (unit) {
                 case 'd' -> n * 86_400;
                 case 'h' -> n * 3_600;
                 case 'm' -> n * 60;
-                default -> n;
+                case 's' -> n;
+                default -> -1;
             };
         } catch (NumberFormatException e) {
-            return 0;
+            return -1;
         }
     }
 }

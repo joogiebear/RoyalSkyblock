@@ -496,6 +496,7 @@ public final class GuiManager implements Listener {
             case IN_PROGRESS -> plugin.messages().send(viewer, "upgrade.in-progress", "upgrade", def.displayName(),
                     "time", pendingTimeLeft(island, def));
             case NOT_IN_PROGRESS -> plugin.messages().send(viewer, "upgrade.not-in-progress");
+            case NOT_SKIPPABLE -> plugin.messages().send(viewer, "upgrade.not-skippable", "upgrade", def.displayName());
             case CANT_AFFORD -> plugin.messages().send(viewer, "upgrade.cant-afford");
             case TIER_CHANGED -> plugin.messages().send(viewer, "upgrade.tier-changed", "upgrade", def.displayName());
             case FAILED -> plugin.messages().send(viewer, "upgrade.failed");

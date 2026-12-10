@@ -578,7 +578,8 @@ public final class SqlStorage implements Storage {
                 loadMembersFor(c, byId);
             }
         } catch (SQLException e) {
-            logger.severe("Could not load profiles for " + owner + ": " + e.getMessage());
+            // an empty list reads as "new player" and gets a fresh default profile, so a failed read must not
+            throw new StorageException("Could not load profiles for " + owner, e);
         }
         // island lookup after the connection above is released (see getProfile)
         if (!byId.isEmpty()) {
@@ -1042,7 +1043,7 @@ public final class SqlStorage implements Storage {
                 }
             }
         } catch (SQLException e) {
-            logger.severe("Could not load active profile for " + player + ": " + e.getMessage());
+            throw new StorageException("Could not load active profile for " + player, e);
         }
         return null;
     }
@@ -1075,8 +1076,8 @@ public final class SqlStorage implements Storage {
                         rs.getInt("food"), rs.getFloat("saturation"));
             }
         } catch (SQLException e) {
-            logger.severe("Could not load profile data " + profileId + "/" + playerUuid + ": " + e.getMessage());
-            return null;
+            // null means "no row" and loads an empty slate, which the next save would write over the real row
+            throw new StorageException("Could not load profile data " + profileId + "/" + playerUuid, e);
         }
     }
 
