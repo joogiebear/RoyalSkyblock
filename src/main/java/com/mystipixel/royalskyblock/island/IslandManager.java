@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
@@ -324,14 +325,23 @@ public final class IslandManager {
                     return island;
                 }))
                 .thenCompose(island -> {
-                    worlds.saveIsland(worldName);        // the starter build, now that it is pasted
-                    // Await the row: an island only in the cache is gone after a restart and the profile would get a
-                    // second one. On failure the fresh world is removed so a retry starts clean.
-                    return runAsyncFuture(() -> {
+                    // Save the starter build before the row exists: a row pointing at an unsaved world would put the
+                    // player in the void after a crash. Then await the row: an island only in the cache is gone after
+                    // a restart and the profile would get a second one. On either failure the fresh world is removed
+                    // so a retry starts clean.
+                    return worlds.saveIsland(worldName).handle((saved, saveError) -> {
+                        if (saveError != null) {
+                            Throwable cause = saveError instanceof CompletionException && saveError.getCause() != null
+                                    ? saveError.getCause() : saveError;
+                            throw new CompletionException(new IllegalStateException(
+                                    "the starter island could not be saved: " + cause.getMessage(), cause));
+                        }
+                        return saved;
+                    }).thenCompose(saved -> runAsyncFuture(() -> {
                         if (!storage.insertIsland(island)) {
                             throw new IllegalStateException("the new island could not be saved to the database");
                         }
-                    }).thenApply(ignored -> {
+                    })).thenApply(ignored -> {
                         cache(island);
                         return island;
                     }).exceptionallyCompose(error -> worlds.deleteIsland(worldName)
