@@ -103,7 +103,7 @@ public final class ConfigValidator {
                     + "island have nowhere to go. Set spawn.world in config.yml to your hub world.");
         }
 
-        if (plugin.bank().levels().isEmpty()) {
+        if (plugin.bank().levels().isEmpty() && !plugin.bank().levels().broken()) {
             warnings.add("bank.yml has no 'levels:'; the bank won't work. Add at least one level.");
         } else if (!plugin.economyReady()) {
             warnings.add("The bank and 'coins' upgrade costs need a Vault economy, but none is installed. "

@@ -957,6 +957,10 @@ public final class ProfileManager {
         deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
 
         // take them to the target island (creating it if this profile has never had one)
+        if (plugin.islands().getIslandByProfile(targetId) == null) {
+            // a profile without an island gets a new one; say so rather than drop them on a fresh island unannounced
+            plugin.messages().send(player, "profile.switch-new-island", "name", target.name());
+        }
         return plugin.islands().ensureIsland(targetId)
                 .thenCompose(island -> plugin.islands().teleportToIsland(player, island))
                 .thenApply(ok -> true);

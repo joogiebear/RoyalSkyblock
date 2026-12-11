@@ -27,6 +27,8 @@ public final class BankLevelManager {
     private volatile Map<Integer, BankLevel> levels = Collections.emptyMap();
     private volatile FileConfiguration cfg = new YamlConfiguration();
 
+    private volatile boolean broken;
+
     public BankLevelManager(JavaPlugin plugin) {
         this.plugin = plugin;
         saveDefault();
@@ -46,7 +48,9 @@ public final class BankLevelManager {
     public void reload() {
         try {
             this.cfg = YamlFiles.load(new File(plugin.getDataFolder(), "bank.yml"), "bank.yml");
+            broken = false;
         } catch (YamlFiles.BadYamlException e) {
+            broken = true;
             if (!levels.isEmpty()) {
                 plugin.getLogger().severe(e.getMessage() + ": keeping the bank levels already loaded until the"
                         + " file is fixed.");
@@ -180,6 +184,11 @@ public final class BankLevelManager {
             return configured;
         }
         return levels.keySet().stream().min(Comparator.naturalOrder()).orElse(configured);
+    }
+
+    /** True while bank.yml doesn't parse; the SEVERE line already says so, so no second warning is needed. */
+    public boolean broken() {
+        return broken;
     }
 
     public boolean isEmpty() {
