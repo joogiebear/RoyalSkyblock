@@ -23,6 +23,10 @@ messages:
     no-permission: "&cYou don't have permission to do that."
     players-only: "&cOnly players can do that."
     reloaded: "&aConfiguration reloaded."
+    # /is reload found a file that doesn't parse. %error% is "<file> line N: <problem>". Nothing was reloaded.
+    reload-failed: "&c%error%&c; nothing was reloaded. Fix the file and run &e/is reload&c again."
+    # /is reload failed part-way for another reason; the console has the details.
+    reload-error: "&cReload failed: &7%error%&c. See the console for details."
     unknown-subcommand: "&cUnknown subcommand &e/is %command%&c. Try &e/is help&c."
     # A command from npc-only-commands (config.yml) typed in chat. %where% is that entry's `where`.
     npc-only: "&cYou can only do that at the &e%where%&c in the hub."

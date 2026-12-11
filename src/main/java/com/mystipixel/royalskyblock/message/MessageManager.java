@@ -89,6 +89,9 @@ public final class MessageManager {
     public String raw(String key, String... placeholders) {
         String value = RenamedKeys.resolve(key, k -> plugin.getLangYml().getStringOrNull(ROOT + k),
                 k -> bundled().getString(ROOT + k));
+        if (value == null) {
+            value = bundled().getString(ROOT + key); // a key newer than the server's lang.yml
+        }
         return apply(value != null ? value : "&c<missing:" + key + ">", placeholders);
     }
 
