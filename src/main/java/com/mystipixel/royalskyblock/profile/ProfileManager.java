@@ -904,7 +904,8 @@ public final class ProfileManager {
         storage.insertProfile(profile);
         cacheProfile(profile);
         reloadProfiles(player.getUniqueId());
-        return switchProfile(player, profile.id()).thenApply(ok -> profile);
+        // the caller says "welcome to your new island", so no second line about one being made
+        return switchProfile(player, profile.id(), false).thenApply(ok -> profile);
     }
 
     /**
@@ -913,6 +914,10 @@ public final class ProfileManager {
      * target isn't theirs.
      */
     public CompletableFuture<Boolean> switchProfile(Player player, UUID targetId) {
+        return switchProfile(player, targetId, true);
+    }
+
+    private CompletableFuture<Boolean> switchProfile(Player player, UUID targetId, boolean announceNewIsland) {
         UUID uuid = player.getUniqueId();
         Profile target = getProfile(targetId);
         if (target == null || !canUse(uuid, target)) {
@@ -957,6 +962,10 @@ public final class ProfileManager {
         deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
 
         // take them to the target island (creating it if this profile has never had one)
+        if (announceNewIsland && plugin.islands().getIslandByProfile(targetId) == null) {
+            // a profile without an island gets a new one; say so rather than drop them on a fresh island unannounced
+            plugin.messages().send(player, "profile.switch-new-island", "name", target.name());
+        }
         return plugin.islands().ensureIsland(targetId)
                 .thenCompose(island -> plugin.islands().teleportToIsland(player, island))
                 .thenApply(ok -> true);

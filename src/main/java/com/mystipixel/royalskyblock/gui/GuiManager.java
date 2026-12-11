@@ -176,6 +176,12 @@ public final class GuiManager implements Listener {
             plugin.getLogger().warning("Tried to open unknown menu '" + menuId + "'.");
             return;
         }
+        if ((menuId.equals(BANK_HUB) || menuId.equals(BANK_PERSONAL) || menuId.equals(COOP_BANK))
+                && !plugin.bank().available()) {
+            // an empty bank menu with no buttons looks broken; say why instead
+            plugin.messages().send(player, plugin.bank().levels().isEmpty() ? "bank.disabled" : "bank.result.unavailable");
+            return;
+        }
         Map<String, String> placeholders = placeholders(player);
 
         String title = apply(template.title(), placeholders);

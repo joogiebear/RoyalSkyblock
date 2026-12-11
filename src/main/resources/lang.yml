@@ -106,6 +106,8 @@ messages:
     create-failed: "&cCouldn't create profile: &7%error%"
     switching: "&7Switching to &e%name%&7..."
     switched: "&aNow on profile &e%name%&a."
+    # Switching to a profile that has no island (never made, or deleted): a new starter island is made for it.
+    switch-new-island: "&7Profile &e%name% &7has no island, so a new one is being made for it..."
     switch-failed: "&cCouldn't switch profile: &7%error%"
     not-found: "&cYou have no profile named &e%name%&c."
     ambiguous: "&eMore than one of your profiles is called &f%name%&e. Pick one by number:"
@@ -214,6 +216,7 @@ messages:
     empty: "&cThe coop bank is empty."
     nothing-to-withdraw: "&cThere's nothing in this bank to withdraw."
     no-access: "&cYou no longer have access to this bank."
+    disabled: "&cThe bank is turned off right now. Staff: check bank.yml in the console log."
     # Why a bank action didn't go through. Sent with the prefix. The keys under amount, account,
     # withdraw, upgrade, interest and format have the same names as in RoyalBank's messages.yml.
     # Older versions used other names for these (full, insufficient-purse, missing-item, ...); if your
