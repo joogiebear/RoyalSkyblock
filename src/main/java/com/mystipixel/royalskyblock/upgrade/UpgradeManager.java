@@ -30,6 +30,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Loads upgrade tracks and applies upgrade effects to islands. Per-island tiers live on the
@@ -266,30 +267,33 @@ public final class UpgradeManager {
         ticking = true;
         Map<String, UpgradeDef> defs = Map.copyOf(upgrades);
         Storage storage = plugin.storage();
-        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs)).whenComplete((completed, error) -> {
-            ticking = false;
-            if (error != null) {
-                plugin.getLogger().warning("Could not finish elapsed upgrades: " + error.getMessage());
-                return;
-            }
-            completed.forEach(this::finished);
-        });
+        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack))
+                .whenComplete((completed, error) -> {
+                    ticking = false;
+                    if (error != null) {
+                        plugin.getLogger().warning("Could not finish elapsed upgrades: " + error.getMessage());
+                        return;
+                    }
+                    completed.forEach(this::finished);
+                });
     }
 
     /**
      * Database thread: finishes every elapsed upgrade of the given islands. Only the server that removes a
      * row applies it, so an upgrade finishes (and notifies) once even when two servers race.
      *
+     * A timer whose track isn't loaded (removed, renamed, or its file failed to parse) is paid for, so it is
+     * never deleted here: it is handed to {@code unknownTrack} and stays until the track is back.
+     *
      * @return the upgrades this call finished
      */
     static List<PendingUpgrade> claimDue(Storage storage, long now, Collection<UUID> hosted,
-                                        Map<String, UpgradeDef> defs) {
+                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack) {
         List<PendingUpgrade> completed = new ArrayList<>();
         for (PendingUpgrade p : storage.duePending(now, hosted)) {
             UpgradeDef def = defs.get(p.upgradeKey());
             if (def == null) {
-                // the track was removed from the config: drop the timer, there is no tier to apply
-                storage.deletePending(p.islandId(), p.upgradeKey());
+                unknownTrack.accept(p);
                 continue;
             }
             if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
@@ -297,6 +301,15 @@ public final class UpgradeManager {
             }
         }
         return completed;
+    }
+
+    // once per timer: a kept row comes back on every pass
+    private void reportUnknownTrack(PendingUpgrade p) {
+        if (reportedUnknown.add(pkey(p.islandId(), p.upgradeKey()))) {
+            plugin.getLogger().warning("Upgrade timer for unknown track '" + p.upgradeKey() + "' (tier "
+                    + p.targetTier() + ") on island " + p.islandId() + " is kept, not deleted: it was paid for."
+                    + " Restore the track (or fix its YAML) and it finishes; to drop it, delete the row by hand.");
+        }
     }
 
     static @Nullable Integer radiusFor(UpgradeDef def, int tier) {
