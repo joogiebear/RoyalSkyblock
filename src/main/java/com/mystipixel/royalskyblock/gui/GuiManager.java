@@ -475,7 +475,7 @@ public final class GuiManager implements Listener {
                 }
                 slot = auto.get(autoIndex++);
             }
-            canvas.setItem(slot, upgradeIcon(def, island, template.text()));
+            canvas.setItem(slot, upgradeIcon(player, def, island, template.text()));
             if (canEdit) {
                 canvas.putAction(slot, (viewer, right) -> handleUpgradeClick(viewer, def, right));
             }
@@ -531,7 +531,8 @@ public final class GuiManager implements Listener {
                 : formatDuration(pending.secondsLeft(System.currentTimeMillis()));
     }
 
-    private ItemStack upgradeIcon(com.mystipixel.royalskyblock.upgrade.UpgradeDef def, Island island, MenuText text) {
+    private ItemStack upgradeIcon(Player player, com.mystipixel.royalskyblock.upgrade.UpgradeDef def, Island island,
+                                  MenuText text) {
         Material material = Material.matchMaterial(def.icon().toUpperCase(Locale.ROOT));
         if (material == null || !material.isItem()) {
             material = Material.ANVIL;
@@ -562,7 +563,8 @@ public final class GuiManager implements Listener {
                 String label = effectLabel(text, def.effect(), next.value());
                 ph.put("next_tier", String.valueOf(next.tier()));
                 ph.put("effect", label.isEmpty() ? "" : MenuText.fill(text.text("entry.effect"), ph("label", label)));
-                ph.put("cost", plugin.currency().format(next.cost()));
+                // same price start() charges
+                ph.put("cost", plugin.currency().format(plugin.upgrades().price(player, next)));
                 ph.put("wait", next.isInstant() ? ""
                         : MenuText.fill(text.text("entry.wait"), ph("time", formatDuration(next.timeSeconds()))));
                 lore = "entry.lore";

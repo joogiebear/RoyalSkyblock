@@ -3,6 +3,7 @@ package com.mystipixel.royalskyblock.bank;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.data.BankMutation;
 import com.mystipixel.royalskyblock.data.BankOutcome;
+import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalcommon.storage.DbExecutor;
@@ -48,6 +49,10 @@ public final class BankService {
     private static final long CACHE_TTL_MILLIS = 5_000L;
     // only sweep expired entries once the map is big enough to be worth walking
     private static final int CACHE_SWEEP_AT = 256;
+    // a mayor perk may lower the interest rate, but never below half
+    static final double MAYOR_INTEREST_MIN = 0.5;
+    static final double DEFAULT_MAYOR_INTEREST_MAX = 2.0;
+    private static final String MAYOR_INTEREST_KEY = "bank_interest";
 
     private record Cached(BankAccount account, long expiresAt) {
     }
@@ -473,6 +478,8 @@ public final class BankService {
         long cooldown = levels.config().getLong("settings.interest-cooldown-hours", 24) * 3600L;
         long now = Instant.now().getEpochSecond();
         String note = note("interest");
+        // read here on the main thread; the claim runs on the database thread
+        double rateMultiplier = interestMultiplier();
         // the cooldown is checked again on the locked row, so two servers can't both pay one period
         return transact(id, locked -> {
             if (locked.lastInterest() > 0 && now < locked.lastInterest() + cooldown) {
@@ -480,7 +487,7 @@ public final class BankService {
             }
             BankLevel level = levels.effectiveLevel(locked.level());
             // On the lowest balance held since the last claim, not the balance now (see BankAccount).
-            double interest = round(calculateInterest(locked.interestBase(), level));
+            double interest = round(calculateInterest(locked.interestBase(), level, rateMultiplier));
             if (interest <= 0) {
                 return BankOutcome.refuse(locked, result("no-interest"));
             }
@@ -503,13 +510,31 @@ public final class BankService {
         });
     }
 
+    // uses the current mayor multiplier, so call it on the main thread
     public double calculateInterest(double balance, BankLevel level) {
+        return calculateInterest(balance, level, interestMultiplier());
+    }
+
+    // rateMultiplier scales every tranche's rate; max-interest still caps the result
+    static double calculateInterest(double balance, BankLevel level, double rateMultiplier) {
         double interest = 0.0;
         for (InterestTranche tranche : level.interestTranches()) {
             interest += tranche.calculate(balance);
         }
+        interest *= rateMultiplier;
         double cap = level.maxInterest() < 0.0 ? Double.MAX_VALUE : level.maxInterest();
         return Math.min(interest, cap);
+    }
+
+    /** The sitting mayor's interest multiplier, 1.0 without RoyalMayors. Main thread. */
+    public double interestMultiplier() {
+        double max = levels.config().getDouble("interest.mayor-multiplier-max", DEFAULT_MAYOR_INTEREST_MAX);
+        return clampInterestMultiplier(plugin.mayors().serverMultiplier(MAYOR_INTEREST_KEY), max);
+    }
+
+    static double clampInterestMultiplier(double raw, double configuredMax) {
+        double max = Double.isFinite(configuredMax) ? Math.max(1.0, configuredMax) : DEFAULT_MAYOR_INTEREST_MAX;
+        return RoyalMayorsHook.clamp(raw, MAYOR_INTEREST_MIN, max);
     }
 
     private List<String> missingItems(Player player, List<ItemRequirement> requirements) {

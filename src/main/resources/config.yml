@@ -432,6 +432,11 @@ perks:
   # Seconds between re-applying on-island potion effects.
   effect-refresh-seconds: 6
 
+# RoyalMayors perks: the deepest discount a mayor can give on an upgrade's cost.
+# 0.5 = half price at most. Anything from 0.5 to 1.0 (1.0 turns the discount off). Skip costs are not discounted.
+upgrades:
+  mayor-cost-multiplier-min: 0.5
+
 # Messages / misc
 settings:
   # Seconds a chat prompt (e.g. naming an island) waits for input before giving up.

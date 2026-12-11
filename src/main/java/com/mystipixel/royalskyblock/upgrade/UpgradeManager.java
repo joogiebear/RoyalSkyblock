@@ -6,6 +6,7 @@ import com.mystipixel.royalskyblock.config.YamlFiles;
 import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalskyblock.data.Storage;
 import com.mystipixel.royalskyblock.data.StorageException;
+import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -49,6 +50,9 @@ public final class UpgradeManager {
     private static final long INSTANT_HOLD_MS = 5 * 60_000L;
     // how often an open upgrade menu rereads the timers of its island
     private static final long PENDING_REFRESH_MS = 5_000L;
+    // the deepest mayor discount on a tier's cost; config can only make it shallower
+    static final double MAYOR_COST_MIN = 0.5;
+    private static final String MAYOR_COST_KEY = "upgrade_cost";
 
     private final RoyalSkyblockPlugin plugin;
     private final Map<String, UpgradeDef> upgrades = new LinkedHashMap<>();
@@ -128,6 +132,33 @@ public final class UpgradeManager {
         }, db.mainThread());
     }
 
+    /** What this player pays now to start {@code tier}, after any mayor discount. Main thread. */
+    public Cost price(Player player, UpgradeTier tier) {
+        Cost base = tier.cost();
+        if (base.isFree()) {
+            return base;
+        }
+        double min = plugin.conf().getDouble("upgrades.mayor-cost-multiplier-min", MAYOR_COST_MIN);
+        return discounted(base, costMultiplier(plugin.mayors().multiplier(player.getUniqueId(), MAYOR_COST_KEY), min));
+    }
+
+    static double costMultiplier(double raw, double configuredMin) {
+        double min = Double.isFinite(configuredMin) ? Math.max(MAYOR_COST_MIN, Math.min(1.0, configuredMin)) : MAYOR_COST_MIN;
+        return RoyalMayorsHook.clamp(raw, min, 1.0);
+    }
+
+    // rounded up: whole-number prices stay whole (command currencies), others keep cents
+    static Cost discounted(Cost base, double multiplier) {
+        if (multiplier >= 1.0 || base.isFree()) {
+            return base;
+        }
+        double amount = base.amount() * multiplier;
+        amount = base.amount() == Math.floor(base.amount())
+                ? Math.ceil(amount - 1e-9)
+                : Math.ceil(amount * 100.0 - 1e-6) / 100.0;
+        return new Cost(base.currency(), Math.min(base.amount(), amount));
+    }
+
     private static CompletableFuture<PurchaseResult> done(PurchaseResult result) {
         return CompletableFuture.completedFuture(result);
     }
@@ -146,7 +177,9 @@ public final class UpgradeManager {
         if (pendingFor(island, def) != null) {
             return done(PurchaseResult.IN_PROGRESS);
         }
-        if (!plugin.currency().canAfford(player, next.cost())) {
+        // priced once here on the main thread, the same way the menu shows it
+        Cost price = price(player, next);
+        if (!plugin.currency().canAfford(player, price)) {
             return done(PurchaseResult.CANT_AFFORD);
         }
         long now = System.currentTimeMillis();
@@ -154,7 +187,7 @@ public final class UpgradeManager {
                 now + (next.isInstant() ? INSTANT_HOLD_MS : next.timeSeconds() * 1000L));
         return onDb("reserve upgrade", () -> plugin.storage().reservePending(reservation, current))
                 .thenCompose(reserved -> switch (reserved) {
-                    case RESERVED -> chargeReserved(player, island, def, next, reservation);
+                    case RESERVED -> chargeReserved(player, island, def, next, price, reservation);
                     // answered once the countdown is known here, so the message shows the time left
                     case IN_PROGRESS -> refreshPending(island.id())
                             .handle((ignored, error) -> PurchaseResult.IN_PROGRESS);
@@ -165,9 +198,9 @@ public final class UpgradeManager {
 
     // main thread, with the tier reserved: charge, then start the timer or finish an instant tier
     private CompletableFuture<PurchaseResult> chargeReserved(Player player, Island island, UpgradeDef def,
-                                                             UpgradeTier next, PendingUpgrade reservation) {
-        if (!player.isOnline() || !plugin.currency().canAfford(player, next.cost())
-                || !plugin.currency().charge(player, next.cost())) {
+                                                             UpgradeTier next, Cost price, PendingUpgrade reservation) {
+        if (!player.isOnline() || !plugin.currency().canAfford(player, price)
+                || !plugin.currency().charge(player, price)) {
             plugin.writeAsync(() -> plugin.storage().deletePending(island.id(), def.key()));
             return done(PurchaseResult.CANT_AFFORD);
         }
@@ -183,7 +216,7 @@ public final class UpgradeManager {
         return onDb("finish upgrade", () -> plugin.storage().completePending(reservation, radius))
                 .thenApply(completed -> {
                     if (!completed) {
-                        plugin.currency().refund(player, next.cost());
+                        plugin.currency().refund(player, price);
                         return PurchaseResult.FAILED;
                     }
                     applyTier(island, def, reservation.targetTier());
