@@ -107,7 +107,7 @@ public final class IslandCommand {
             plugin.messages().send(player, "island.worlds-unavailable");
             return;
         }
-        plugin.profiles().goToActiveIsland(player).whenComplete((ok, error) -> onMain(() -> {
+        plugin.profiles().goHome(player).whenComplete((ok, error) -> onMain(() -> {
             if (error != null) {
                 plugin.messages().send(player, "home.failed", "error", rootMessage(error));
             } else if (!Boolean.TRUE.equals(ok)) {

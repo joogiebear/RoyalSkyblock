@@ -972,6 +972,27 @@ public final class ProfileManager {
                 .thenCompose(island -> plugin.islands().teleportToIsland(player, island));
     }
 
+    /**
+     * Take the player to their active profile's island; false, creating nothing, when it has none (never made,
+     * or deleted). {@code /is create} is what makes one.
+     */
+    public CompletableFuture<Boolean> goHome(Player player) {
+        UUID active = getActiveProfileId(player.getUniqueId());
+        if (active == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        Island island;
+        try {
+            island = plugin.islands().getIslandByProfileFresh(active);
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        if (island == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return plugin.islands().teleportToIsland(player, island);
+    }
+
     /** Whether the player's active profile already has an island. */
     public boolean activeHasIsland(Player player) {
         UUID active = getActiveProfileId(player.getUniqueId());
