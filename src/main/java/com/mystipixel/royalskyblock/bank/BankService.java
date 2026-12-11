@@ -380,6 +380,8 @@ public final class BankService {
                 giveBack(purse, profile, taken);
                 return outcome.failed() ? result("upgrade.refunded") : outcome.refusal();
             }
+            audit.upgraded(id, purse.getUniqueId(), purse.getName(), next.upgradeMoneyCost(),
+                    outcome.account().balance());
             return null;
         });
     }
