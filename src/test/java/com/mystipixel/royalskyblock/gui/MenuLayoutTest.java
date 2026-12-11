@@ -36,7 +36,7 @@ class MenuLayoutTest {
     // code-placed items that are never shown together, so they may share a slot
     private static final List<Set<String>> ALTERNATES = List.of(
             Set.of("buttons.promote", "buttons.demote"),
-            Set.of("buttons.claim-interest", "buttons.interest-waiting"),
+            Set.of("buttons.claim-interest", "buttons.interest-waiting", "buttons.interest-not-started"),
             Set.of("buttons.upgrade", "buttons.maxed"));
 
     static String read(String resource) throws IOException {

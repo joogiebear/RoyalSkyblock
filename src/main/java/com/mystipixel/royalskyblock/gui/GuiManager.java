@@ -948,7 +948,11 @@ public final class GuiManager implements Listener {
         }
 
         long remaining = bank.interestSecondsRemaining(accountId);
-        if (remaining <= 0) {
+        if (acct.lastInterest() <= 0 && acct.balance() <= 0) {
+            // nothing in it yet: the first deposit starts the interest clock, so there is nothing to claim
+            place(canvas, text.slot("buttons.interest-not-started"),
+                    button(text, "buttons.interest-not-started", "lore", ph()));
+        } else if (remaining <= 0) {
             int claim = place(canvas, text.slot("buttons.claim-interest"),
                     button(text, "buttons.claim-interest", "lore", ph()));
             onClick(canvas, claim, (viewer, right) -> {
