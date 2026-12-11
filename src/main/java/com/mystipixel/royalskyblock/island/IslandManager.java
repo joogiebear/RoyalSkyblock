@@ -171,7 +171,11 @@ public final class IslandManager {
         noIsland.put(profileId, now + NO_ISLAND_TTL_MILLIS);
     }
 
-    /** The island a world belongs to; each island's world is named {@code <prefix><islandId>}. */
+    /**
+     * The island a world belongs to; each island's world is named {@code <prefix><islandId>}. A world named with
+     * another prefix (the prefix was changed after it was made) is matched through the island's stored world
+     * name, so existing islands stay protected, unloaded and saved.
+     */
     public @Nullable Island getIslandByWorld(World world) {
         if (world == null) {
             return null;
@@ -181,9 +185,32 @@ public final class IslandManager {
             worldToIsland.clear();
             prefixFrom = conf;
         }
-        UUID islandId = worldToIsland.computeIfAbsent(world.getUID(),
-                uid -> islandIdOf(world.getName(), conf.getString("world.world-name-prefix", "island_")));
-        return NOT_ISLAND.equals(islandId) ? null : getIsland(islandId);
+        UUID islandId = worldToIsland.computeIfAbsent(world.getUID(), uid -> {
+            UUID byPrefix = islandIdOf(world.getName(), conf.getString("world.world-name-prefix", "island_"));
+            return NOT_ISLAND.equals(byPrefix) ? islandIdByStoredName(world.getName()) : byPrefix;
+        });
+        return islandId == null || NOT_ISLAND.equals(islandId) ? null : getIsland(islandId);
+    }
+
+    // An island world always ends in its island's id. NOT_ISLAND unless that island's stored world name is this
+    // world; null (nothing remembered, asked again next time) when the store can't answer.
+    private @Nullable UUID islandIdByStoredName(String worldName) {
+        if (worldName.length() < 36) {
+            return NOT_ISLAND;
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(worldName.substring(worldName.length() - 36));
+        } catch (IllegalArgumentException notAnIslandWorld) {
+            return NOT_ISLAND;
+        }
+        Island island;
+        try {
+            island = getIsland(id);
+        } catch (StorageException unknown) {
+            return null;
+        }
+        return island != null && worldName.equals(island.worldName()) ? id : NOT_ISLAND;
     }
 
     private static UUID islandIdOf(String worldName, String prefix) {
