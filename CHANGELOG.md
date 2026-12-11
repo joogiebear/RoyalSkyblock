@@ -1,3 +1,19 @@
+## 2026.50.1 - 2026-12-10
+
+### Fixes
+- retry a coop move while a bank write is in flight, log payout balance read before the write, skip parked yml on reload (`baa4b0e`)
+- load after MythicMobs when it is installed (`d6fa655`)
+- island worlds made under an old world-name-prefix are still recognised (`44729a2`)
+- a bank movement is never refunded twice after an unclear database failure (`559014d`)
+- report bank level upgrades to EconGuard (`0dcf3f5`)
+- the bank interest button no longer says ready before the first deposit (`779cfc1`)
+- /is home without an island says to use /is create instead of making one (`bdab0ed`)
+- wait for the starter island to save before recording a new island (`e828c93`)
+- a coop payout can no longer be paid twice when saving its leftover fails (`c3bb2da`)
+- /is reload with a YAML error names the file and line and reloads nothing (`3bc7a66`)
+- never delete a paid upgrade timer whose track is missing (`f6f3d11`)
+- a YAML error in a gamemode, upgrade or bank.yml file keeps the rules already loaded (`08b64fb`)
+
 ## 2026.50.0 - 2026-12-10
 
 ### Fixes
