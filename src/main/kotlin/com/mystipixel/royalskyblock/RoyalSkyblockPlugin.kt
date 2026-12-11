@@ -22,6 +22,7 @@ import com.mystipixel.royalskyblock.api.ProgressionProvider
 import com.mystipixel.royalskyblock.hooks.IslandMobProvider
 import com.mystipixel.royalskyblock.hooks.IslandMobTargetingBridge
 import com.mystipixel.royalskyblock.hooks.IslandPlaceholders
+import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook
 import com.mystipixel.royalskyblock.hooks.RoyalSkyblockExpansion
 import com.mystipixel.royalskyblock.hooks.VaultHook
 import com.mystipixel.royalskyblock.island.GeneratorService
@@ -113,6 +114,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     private var unloadService: IslandUnloadService? = null
     private var islandScanner: IslandScanner? = null
     private var bankLevels: BankLevelManager? = null
+    private val mayorsHook by lazy { RoyalMayorsHook(logger) }
     private var bankService: BankService? = null
     private var borderService: BorderService? = null
 
@@ -831,6 +833,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun gamemodes(): GamemodeManager = gamemodeManager!!
 
     fun currency(): CurrencyService = currencyService!!
+
+    /** RoyalMayors perk multipliers; 1.0 for everything when RoyalMayors isn't installed. */
+    fun mayors(): RoyalMayorsHook = mayorsHook
 
     fun messages(): MessageManager = messageManager!!
 

@@ -31,6 +31,7 @@ softdepend:
   - WorldEdit
   - FastAsyncWorldEdit
   - EconGuard
+  - RoyalMayors
 # Commands are registered by eco from CommandIsland and BankCommand; no commands: block here.
 
 permissions:
