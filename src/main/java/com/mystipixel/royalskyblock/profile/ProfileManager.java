@@ -1334,6 +1334,10 @@ public final class ProfileManager {
 
     // if the player is online and on profileId, move them to one of their own profiles
     private void moveOffProfileIfActive(UUID player, UUID profileId) {
+        moveOffProfileIfActive(player, profileId, 0);
+    }
+
+    private void moveOffProfileIfActive(UUID player, UUID profileId, int attempt) {
         Player online = Bukkit.getPlayer(player);
         if (online == null || !profileId.equals(getActiveProfileId(player))) {
             return;
@@ -1362,6 +1366,12 @@ public final class ProfileManager {
         }
         switchProfile(online, landing).whenComplete((ok, error) -> {
             if (error != null && online.isOnline()) {
+                if (isBankBusy(error) && attempt < BANK_BUSY_RETRIES) {
+                    // a bank write of theirs is still in flight: try again shortly instead of kicking them
+                    Bukkit.getScheduler().runTaskLater(plugin,
+                            () -> moveOffProfileIfActive(player, profileId, attempt + 1), 20L);
+                    return;
+                }
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (online.isOnline() && profileId.equals(activeProfile.get(online.getUniqueId()))) {
                         kickOffCoop(online, error);
@@ -1369,6 +1379,17 @@ public final class ProfileManager {
                 });
             }
         });
+    }
+
+    private static final int BANK_BUSY_RETRIES = 10;
+
+    private static boolean isBankBusy(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof ReasonException re && "profile.errors.bank-busy".equals(re.reason().key())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void kickOffCoop(Player online, Throwable why) {

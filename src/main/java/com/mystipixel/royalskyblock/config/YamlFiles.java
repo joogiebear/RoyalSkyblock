@@ -87,7 +87,7 @@ public final class YamlFiles {
                 if (!NOT_CONFIG.contains(child.getName())) {
                     walk(child, root, out);
                 }
-            } else if (child.getName().endsWith(".yml") && !(dir.toPath().equals(root)
+            } else if (child.getName().endsWith(".yml") && !child.getName().startsWith("_") && !(dir.toPath().equals(root)
                     && child.getName().equals("config.yml"))) {
                 check(child, root.relativize(child.toPath()).toString().replace(File.separatorChar, '/'), out);
             }

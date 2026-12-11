@@ -303,6 +303,8 @@ public final class BankService {
         if (!available()) {
             return -1;
         }
+        // read before the write: after an unknown outcome the cached balance can't be trusted for the log line
+        double before = account(id).balance();
         // Ledger first: if the deposit then fails the money is lost to the economy, but it can never be
         // paid twice, which is the failure that would matter on a retry.
         BankOutcome outcome = transactNow(id, locked -> {
@@ -312,7 +314,7 @@ public final class BankService {
         });
         if (outcome.failed()) {
             if (outcome.uncertain()) {
-                unconfirmed(id, purse, account(id).balance(), "PAYOUT", "if the ledger has a matching PAYOUT row,"
+                unconfirmed(id, purse, before, "PAYOUT", "if the ledger has a matching PAYOUT row,"
                         + " pay it into their purse by hand");
             }
             return -1;
