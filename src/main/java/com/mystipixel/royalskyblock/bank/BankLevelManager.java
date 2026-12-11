@@ -1,5 +1,6 @@
 package com.mystipixel.royalskyblock.bank;
 
+import com.mystipixel.royalskyblock.config.YamlFiles;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -38,8 +39,24 @@ public final class BankLevelManager {
         }
     }
 
+    /**
+     * Rereads bank.yml. A file that doesn't parse keeps the levels already loaded; at startup, with none
+     * loaded, the bank stays disabled rather than running on defaults.
+     */
     public void reload() {
-        this.cfg = YamlConfiguration.loadConfiguration(new File(plugin.getDataFolder(), "bank.yml"));
+        try {
+            this.cfg = YamlFiles.load(new File(plugin.getDataFolder(), "bank.yml"), "bank.yml");
+        } catch (YamlFiles.BadYamlException e) {
+            if (!levels.isEmpty()) {
+                plugin.getLogger().severe(e.getMessage() + ": keeping the bank levels already loaded until the"
+                        + " file is fixed.");
+            } else {
+                plugin.getLogger().severe("!!! " + e.getMessage());
+                plugin.getLogger().severe("!!! bank.yml is broken: the bank is DISABLED until the file is fixed"
+                        + " and /is reload is run.");
+            }
+            return;
+        }
         Map<Integer, BankLevel> newLevels = new LinkedHashMap<>();
         ConfigurationSection section = cfg.getConfigurationSection("levels");
         if (section == null) {

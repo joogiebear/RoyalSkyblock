@@ -23,6 +23,10 @@ messages:
     no-permission: "&cYou don't have permission to do that."
     players-only: "&cOnly players can do that."
     reloaded: "&aConfiguration reloaded."
+    # /is reload found a file that doesn't parse. %error% is "<file> line N: <problem>". Nothing was reloaded.
+    reload-failed: "&c%error%&c; nothing was reloaded. Fix the file and run &e/is reload&c again."
+    # /is reload failed part-way for another reason; the console has the details.
+    reload-error: "&cReload failed: &7%error%&c. See the console for details."
     unknown-subcommand: "&cUnknown subcommand &e/is %command%&c. Try &e/is help&c."
     # A command from npc-only-commands (config.yml) typed in chat. %where% is that entry's `where`.
     npc-only: "&cYou can only do that at the &e%where%&c in the hub."
@@ -137,6 +141,7 @@ messages:
       name-chars: "Profile names may only use letters, digits, spaces, _ and -."
       name-taken: "You already have a profile called %name%."
       storage: "Your profile data couldn't be read right now. Nothing was changed: try again in a minute."
+      bank-busy: "A bank transaction is still running: wait a moment, then try again."
 
   coop:
     payout-waiting-ironman: "&eYou have savings or items waiting from a coop you left. Ironman allows no outside help, so switch to another profile to collect them."
@@ -229,6 +234,8 @@ messages:
           bank-full: "&cThe bank is full. Upgrade it to store more."
           not-enough-money: "&cYou don't have enough money to deposit that."
           refunded: "&cDeposit could not be saved; your money was refunded."
+          # The database failed mid-save, so it is unknown whether the deposit landed. Not refunded automatically.
+          unconfirmed: "&cThe bank couldn't confirm your deposit. Check your balance; if it's missing, ask staff (it is logged)."
         withdraw:
           not-enough-money: "&cThe bank doesn't have that much money."
         upgrade:
@@ -236,10 +243,12 @@ messages:
           not-enough-money: "&cYou need %cost% to upgrade."
       withdraw:
         reverted: "&cWithdrawal could not be saved and was reverted; please try again."
+        unconfirmed: "&cThe bank couldn't confirm your withdrawal. Check your balance; if it's wrong, ask staff (it is logged)."
       upgrade:
         # %items% is one format.item-have per item, joined by format.item-separator
         missing-items: "&cMissing upgrade items: &f%items%"
         refunded: "&cUpgrade could not be saved. Your money was refunded; please try again."
+        unconfirmed: "&cThe bank couldn't confirm your upgrade. Check its level; if it didn't upgrade, ask staff (it is logged)."
       interest:
         not-saved: "&cInterest could not be saved; please try again."
       format:

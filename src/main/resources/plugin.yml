@@ -24,6 +24,7 @@ softdepend:
   - Vault
   - EcoItems
   - EcoMobs
+  - MythicMobs
   - EcoMinions
   - EcoSkills
   - PlaceholderAPI

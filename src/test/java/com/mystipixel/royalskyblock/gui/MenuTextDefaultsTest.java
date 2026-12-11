@@ -58,7 +58,8 @@ class MenuTextDefaultsTest {
             "buttons.withdraw.item", "buttons.withdraw.lore", "buttons.withdraw.positions",
             "buttons.deposit-all.item", "buttons.deposit-all.lore", "buttons.withdraw-all.item",
             "buttons.withdraw-all.lore", "buttons.claim-interest.item", "buttons.claim-interest.lore",
-            "buttons.interest-waiting.item", "buttons.interest-waiting.lore", "buttons.upgrade.item",
+            "buttons.interest-waiting.item", "buttons.interest-waiting.lore", "buttons.interest-not-started.item",
+            "buttons.interest-not-started.lore", "buttons.upgrade.item",
             "buttons.upgrade.lore", "buttons.upgrade.lore-items", "buttons.maxed.item", "buttons.maxed.lore",
             "buttons.transactions.item", "buttons.transactions.lore");
 

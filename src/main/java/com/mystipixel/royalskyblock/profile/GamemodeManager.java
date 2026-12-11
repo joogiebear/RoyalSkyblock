@@ -1,5 +1,6 @@
 package com.mystipixel.royalskyblock.profile;
 
+import com.mystipixel.royalskyblock.config.YamlFiles;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -7,6 +8,11 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -32,25 +38,60 @@ public final class GamemodeManager {
         reload();
     }
 
+    /**
+     * Rereads every ruleset. A file that doesn't parse keeps the ruleset already loaded; at startup, with
+     * none loaded, it falls back to the shipped file, so a typo never lifts a mode's blocked commands.
+     */
     public void reload() {
-        byMode.clear();
         for (Gamemode mode : Gamemode.values()) {
             String path = "gamemodes/" + mode.key() + ".yml";
             File file = new File(plugin.getDataFolder(), path);
             if (!file.exists()) {
                 plugin.saveResource(path, false);
             }
-            FileConfiguration cfg = YamlConfiguration.loadConfiguration(file);
-            Set<String> blocked = new HashSet<>();
-            for (String cmd : cfg.getStringList("blocked-commands")) {
-                blocked.add(cmd.toLowerCase(Locale.ROOT));
+            FileConfiguration cfg;
+            try {
+                cfg = YamlFiles.load(file, path);
+            } catch (YamlFiles.BadYamlException e) {
+                Ruleset previous = byMode.get(mode);
+                if (previous != null) {
+                    plugin.getLogger().severe(e.getMessage() + ": keeping the " + mode.key()
+                            + " rules already loaded until the file is fixed.");
+                    continue;
+                }
+                cfg = shipped(path);
+                plugin.getLogger().severe("!!! " + e.getMessage());
+                plugin.getLogger().severe("!!! " + path + " is broken: using the SHIPPED " + mode.key()
+                        + " rules instead (blocked commands: " + cfg.getStringList("blocked-commands")
+                        + "). Fix the file and run /is reload.");
             }
-            byMode.put(mode, new Ruleset(
-                    cfg.getString("display-name", mode.name()),
-                    cfg.getString("description", ""),
-                    cfg.getString("icon", "grass_block"),
-                    blocked));
+            byMode.put(mode, parse(mode, cfg));
         }
+    }
+
+    // the copy of a gamemode file inside the jar; empty if it isn't there
+    private FileConfiguration shipped(String path) {
+        InputStream in = plugin.getResource(path);
+        if (in == null) {
+            return new YamlConfiguration();
+        }
+        try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+            return YamlFiles.load(reader, path);
+        } catch (YamlFiles.BadYamlException | IOException e) {
+            return new YamlConfiguration();
+        }
+    }
+
+    static Ruleset parse(Gamemode mode, FileConfiguration cfg) {
+        Set<String> blocked = new HashSet<>();
+        for (String cmd : cfg.getStringList("blocked-commands")) {
+            blocked.add(cmd.toLowerCase(Locale.ROOT));
+        }
+        return new Ruleset(
+                cfg.getString("display-name", mode.name()),
+                cfg.getString("description", ""),
+                cfg.getString("icon", "grass_block"),
+                blocked);
     }
 
     public Ruleset ruleset(Gamemode mode) {

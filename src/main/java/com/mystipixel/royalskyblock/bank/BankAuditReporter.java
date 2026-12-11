@@ -54,6 +54,15 @@ final class BankAuditReporter {
         }
     }
 
+    // A level upgrade: its cost leaves the purse for good (to no one), so it is spending, not incoming. The
+    // bank balance is unchanged.
+    void upgraded(String accountId, UUID player, String name, double cost, double balanceAfter) {
+        if (cost > 0) {
+            report(player, name, isCoop(accountId) ? "coop-upgraded" : "upgraded", cost, balanceAfter, false,
+                    null, null);
+        }
+    }
+
     // a member's own personal balance paid back to them after leaving a coop
     void paidOut(UUID player, String name, double amount) {
         report(player, name, "payout", amount, 0.0, false, null, null);

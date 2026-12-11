@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.command;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.config.ContentSplitter;
+import com.mystipixel.royalskyblock.config.YamlFiles;
 import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.gui.GuiManager;
 import com.mystipixel.royalskyblock.island.Island;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.logging.Level;
 
 /**
  * The {@code /island} command tree. Island actions operate on the player's <em>active profile</em>;
@@ -47,7 +49,25 @@ public final class IslandCommand {
             plugin.messages().send(sender, "general.no-permission");
             return;
         }
-        plugin.reload();
+        // eco reads a broken file as empty (every value back to its default), and a few files throw: check them
+        // all first and reload nothing if one is broken, so the values in use stay as they are
+        List<String> problems = YamlFiles.problems(plugin.getDataFolder());
+        if (!problems.isEmpty()) {
+            for (String problem : problems) {
+                plugin.getLogger().severe("Reload refused: " + problem + "; nothing was reloaded.");
+                if (sender instanceof Player) {
+                    plugin.messages().send(sender, "general.reload-failed", "error", problem);
+                }
+            }
+            return;
+        }
+        try {
+            plugin.reload();
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.SEVERE, "Reload failed part-way", e);
+            plugin.messages().send(sender, "general.reload-error", "error", rootMessage(e));
+            return;
+        }
         plugin.messages().send(sender, "general.reloaded");
     }
 
@@ -87,7 +107,7 @@ public final class IslandCommand {
             plugin.messages().send(player, "island.worlds-unavailable");
             return;
         }
-        plugin.profiles().goToActiveIsland(player).whenComplete((ok, error) -> onMain(() -> {
+        plugin.profiles().goHome(player).whenComplete((ok, error) -> onMain(() -> {
             if (error != null) {
                 plugin.messages().send(player, "home.failed", "error", rootMessage(error));
             } else if (!Boolean.TRUE.equals(ok)) {

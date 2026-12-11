@@ -922,6 +922,10 @@ public final class ProfileManager {
         if (targetId.equals(current)) {
             return CompletableFuture.completedFuture(true);
         }
+        if (plugin.bank().moving(uuid)) {
+            // its refund or payout would land in the next profile's purse
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.bank-busy")));
+        }
 
         // read the target first: if it fails, nothing has been saved or switched yet
         ProfileData targetData;
@@ -970,6 +974,27 @@ public final class ProfileManager {
         }
         return plugin.islands().ensureIsland(active)
                 .thenCompose(island -> plugin.islands().teleportToIsland(player, island));
+    }
+
+    /**
+     * Take the player to their active profile's island; false, creating nothing, when it has none (never made,
+     * or deleted). {@code /is create} is what makes one.
+     */
+    public CompletableFuture<Boolean> goHome(Player player) {
+        UUID active = getActiveProfileId(player.getUniqueId());
+        if (active == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        Island island;
+        try {
+            island = plugin.islands().getIslandByProfileFresh(active);
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        if (island == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return plugin.islands().teleportToIsland(player, island);
     }
 
     /** Whether the player's active profile already has an island. */
@@ -1309,6 +1334,10 @@ public final class ProfileManager {
 
     // if the player is online and on profileId, move them to one of their own profiles
     private void moveOffProfileIfActive(UUID player, UUID profileId) {
+        moveOffProfileIfActive(player, profileId, 0);
+    }
+
+    private void moveOffProfileIfActive(UUID player, UUID profileId, int attempt) {
         Player online = Bukkit.getPlayer(player);
         if (online == null || !profileId.equals(getActiveProfileId(player))) {
             return;
@@ -1337,6 +1366,12 @@ public final class ProfileManager {
         }
         switchProfile(online, landing).whenComplete((ok, error) -> {
             if (error != null && online.isOnline()) {
+                if (isBankBusy(error) && attempt < BANK_BUSY_RETRIES) {
+                    // a bank write of theirs is still in flight: try again shortly instead of kicking them
+                    Bukkit.getScheduler().runTaskLater(plugin,
+                            () -> moveOffProfileIfActive(player, profileId, attempt + 1), 20L);
+                    return;
+                }
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (online.isOnline() && profileId.equals(activeProfile.get(online.getUniqueId()))) {
                         kickOffCoop(online, error);
@@ -1344,6 +1379,17 @@ public final class ProfileManager {
                 });
             }
         });
+    }
+
+    private static final int BANK_BUSY_RETRIES = 10;
+
+    private static boolean isBankBusy(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof ReasonException re && "profile.errors.bank-busy".equals(re.reason().key())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void kickOffCoop(Player online, Throwable why) {
@@ -1420,30 +1466,33 @@ public final class ProfileManager {
                             + "; their coop payout is kept and will be retried.");
                 } else if (!items.isEmpty()) {
                     int given = items.size();
-                    List<org.bukkit.inventory.ItemStack> left = new java.util.ArrayList<>(
-                            player.getInventory().addItem(items.toArray(new org.bukkit.inventory.ItemStack[0])).values());
-                    if (!left.isEmpty()) {
-                        left = new java.util.ArrayList<>(
-                                player.getEnderChest().addItem(left.toArray(new org.bukkit.inventory.ItemStack[0])).values());
-                    }
-                    // save the current profile before touching the coop row, so a crash can at worst duplicate the items,
-                    // never lose them
-                    if (current != null) {
-                        state.save(player, current);
-                    }
-                    if (left.isEmpty()) {
-                        state.rows().deleteNow(from, uuid);
-                        plugin.messages().send(player, "coop.payout-items", "count", String.valueOf(given), "profile", name);
-                    } else {
-                        ProfileData rest = state.leftoverRow(left);
-                        if (rest != null && state.rows().saveNow(from, uuid, rest)) {
-                            plugin.messages().send(player, "coop.payout-partial", "count", String.valueOf(left.size()),
+                    List<org.bukkit.inventory.ItemStack> rest = new java.util.ArrayList<>();
+                    CoopItemPayout.Result result = CoopItemPayout.deliver(items, pockets(player),
+                            () -> {
+                                if (current != null) {
+                                    state.save(player, current);
+                                }
+                            },
+                            left -> {
+                                rest.addAll(left);
+                                ProfileData leftover = state.leftoverRow(left);
+                                return leftover != null && state.rows().saveNow(from, uuid, leftover);
+                            },
+                            () -> state.rows().deleteNow(from, uuid));
+                    switch (result) {
+                        case ALL_GIVEN -> plugin.messages().send(player, "coop.payout-items",
+                                "count", String.valueOf(given), "profile", name);
+                        case PARTIAL -> {
+                            plugin.messages().send(player, "coop.payout-partial", "count", String.valueOf(rest.size()),
                                     "profile", name);
-                        } else {
-                            plugin.getLogger().severe("Could not store the rest of " + player.getName()
-                                    + "'s coop payout from " + from + "; the original row is kept.");
+                            settled = false;
                         }
-                        settled = false;
+                        case ROLLED_BACK -> {
+                            plugin.getLogger().severe("Could not store the rest of " + player.getName()
+                                    + "'s coop payout from " + from + "; the items handed over were taken back and"
+                                    + " the original row is kept, to be retried on next join.");
+                            settled = false;
+                        }
                     }
                 } else {
                     state.rows().deleteNow(from, uuid);
@@ -1453,6 +1502,43 @@ public final class ProfileManager {
                 storage.removeCoopPayout(uuid, from);
             }
         }
+    }
+
+    // the player's inventory, then ender chest, for a coop item payout
+    private static CoopItemPayout.Pockets<org.bukkit.inventory.ItemStack> pockets(Player player) {
+        return new CoopItemPayout.Pockets<>() {
+            @Override
+            public Object snapshot() {
+                return new org.bukkit.inventory.ItemStack[][]{
+                        copy(player.getInventory().getContents()), copy(player.getEnderChest().getContents())};
+            }
+
+            @Override
+            public void restore(Object snapshot) {
+                org.bukkit.inventory.ItemStack[][] both = (org.bukkit.inventory.ItemStack[][]) snapshot;
+                player.getInventory().setContents(both[0]);
+                player.getEnderChest().setContents(both[1]);
+            }
+
+            @Override
+            public List<org.bukkit.inventory.ItemStack> add(List<org.bukkit.inventory.ItemStack> items) {
+                List<org.bukkit.inventory.ItemStack> left = new java.util.ArrayList<>(player.getInventory()
+                        .addItem(items.toArray(new org.bukkit.inventory.ItemStack[0])).values());
+                if (!left.isEmpty()) {
+                    left = new java.util.ArrayList<>(player.getEnderChest()
+                            .addItem(left.toArray(new org.bukkit.inventory.ItemStack[0])).values());
+                }
+                return left;
+            }
+        };
+    }
+
+    private static org.bukkit.inventory.ItemStack[] copy(org.bukkit.inventory.ItemStack[] contents) {
+        org.bukkit.inventory.ItemStack[] out = new org.bukkit.inventory.ItemStack[contents.length];
+        for (int i = 0; i < contents.length; i++) {
+            out[i] = contents[i] != null ? contents[i].clone() : null;
+        }
+        return out;
     }
 
     public String describe(Profile profile) {

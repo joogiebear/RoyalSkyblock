@@ -43,6 +43,17 @@ class BankAuditReporterTest {
     }
 
     @Test
+    void anUpgradeReportsItsCostAsSpending() {
+        reporter.upgraded(personal, STEVE, "Steve", 5000.0, 120.0);
+        reporter.upgraded(coop, ALEX, "Alex", 250.0, 80.0);
+        reporter.upgraded(personal, STEVE, "Steve", 0.0, 120.0); // an items-only level moves no money
+
+        assertEquals(List.of(
+                new Event(STEVE, "upgraded", 5000.0, 120.0, false, null, null),
+                new Event(ALEX, "coop-upgraded", 250.0, 80.0, false, null, null)), events);
+    }
+
+    @Test
     void coopDepositIsNotIncoming() {
         reporter.deposited(coop, ALEX, "Alex", 25.0, 25.0);
 

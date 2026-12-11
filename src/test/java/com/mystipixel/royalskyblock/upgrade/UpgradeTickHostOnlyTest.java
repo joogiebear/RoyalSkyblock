@@ -67,7 +67,7 @@ class UpgradeTickHostOnlyTest {
                 new PendingUpgrade(hosted, "size", 1, 0L),
                 new PendingUpgrade(elsewhere, "size", 1, 0L)), Set.of());
         List<PendingUpgrade> done = UpgradeManager.claimDue(store.storage(), 1_000L, Set.of(hosted),
-                Map.of("size", def("size", UpgradeEffect.RADIUS)));
+                Map.of("size", def("size", UpgradeEffect.RADIUS)), p -> { });
         assertEquals(List.of(Set.of(hosted)), store.askedFor);
         assertEquals(List.of(new PendingUpgrade(hosted, "size", 1, 0L)), done);
         assertEquals(List.of("complete size radius 75"), store.calls);
@@ -81,18 +81,23 @@ class UpgradeTickHostOnlyTest {
         FakeStore store = new FakeStore(List.of(raced, mine), Set.of(raced));
         List<PendingUpgrade> done = UpgradeManager.claimDue(store.storage(), 1_000L, Set.of(island), Map.of(
                 "size", def("size", UpgradeEffect.RADIUS),
-                "guest-limit", def("guest-limit", UpgradeEffect.GUEST_SLOTS)));
+                "guest-limit", def("guest-limit", UpgradeEffect.GUEST_SLOTS)), p -> { });
         // only what this call finished gets applied and announced
         assertEquals(List.of(mine), done);
         assertEquals(List.of("complete size radius 100", "complete guest-limit radius null"), store.calls);
     }
 
     @Test
-    void aTimerForARemovedTrackIsDropped() {
+    void aTimerForARemovedTrackIsKeptAndReported() {
         UUID island = UUID.randomUUID();
-        FakeStore store = new FakeStore(List.of(new PendingUpgrade(island, "gone", 1, 0L)), Set.of());
-        List<PendingUpgrade> done = UpgradeManager.claimDue(store.storage(), 1_000L, Set.of(island), Map.of());
+        PendingUpgrade paid = new PendingUpgrade(island, "gone", 1, 0L);
+        FakeStore store = new FakeStore(List.of(paid), Set.of());
+        List<PendingUpgrade> unknown = new ArrayList<>();
+        List<PendingUpgrade> done = UpgradeManager.claimDue(store.storage(), 1_000L, Set.of(island), Map.of(),
+                unknown::add);
         assertEquals(List.of(), done);
-        assertEquals(List.of("delete gone"), store.calls);
+        // a paid reservation is never deleted automatically
+        assertEquals(List.of(), store.calls);
+        assertEquals(List.of(paid), unknown);
     }
 }

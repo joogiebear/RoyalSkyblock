@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.upgrade;
 
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.config.YamlFiles;
 import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalskyblock.data.Storage;
 import com.mystipixel.royalskyblock.data.StorageException;
@@ -18,6 +19,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +30,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Loads upgrade tracks and applies upgrade effects to islands. Per-island tiers live on the
@@ -49,9 +52,13 @@ public final class UpgradeManager {
 
     private final RoyalSkyblockPlugin plugin;
     private final Map<String, UpgradeDef> upgrades = new LinkedHashMap<>();
+    // track id to the file it was loaded from, so a file that fails to parse keeps its own tracks
+    private final Map<String, String> sourceOf = new HashMap<>();
     // islandId:key to pending: the countdowns menus draw, not the source of truth (that is the database)
     private final Map<String, PendingUpgrade> pending = new ConcurrentHashMap<>();
     private final Map<UUID, Long> pendingFetchedAt = new ConcurrentHashMap<>();
+    // islandId:key of kept timers whose track isn't loaded, already logged
+    private final Set<String> reportedUnknown = ConcurrentHashMap.newKeySet();
     // set and cleared on the main thread only
     private volatile boolean ticking;
     // ticks since the last pass; with no timer known to be due, the database is asked only every few seconds
@@ -260,30 +267,33 @@ public final class UpgradeManager {
         ticking = true;
         Map<String, UpgradeDef> defs = Map.copyOf(upgrades);
         Storage storage = plugin.storage();
-        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs)).whenComplete((completed, error) -> {
-            ticking = false;
-            if (error != null) {
-                plugin.getLogger().warning("Could not finish elapsed upgrades: " + error.getMessage());
-                return;
-            }
-            completed.forEach(this::finished);
-        });
+        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack))
+                .whenComplete((completed, error) -> {
+                    ticking = false;
+                    if (error != null) {
+                        plugin.getLogger().warning("Could not finish elapsed upgrades: " + error.getMessage());
+                        return;
+                    }
+                    completed.forEach(this::finished);
+                });
     }
 
     /**
      * Database thread: finishes every elapsed upgrade of the given islands. Only the server that removes a
      * row applies it, so an upgrade finishes (and notifies) once even when two servers race.
      *
+     * A timer whose track isn't loaded (removed, renamed, or its file failed to parse) is paid for, so it is
+     * never deleted here: it is handed to {@code unknownTrack} and stays until the track is back.
+     *
      * @return the upgrades this call finished
      */
     static List<PendingUpgrade> claimDue(Storage storage, long now, Collection<UUID> hosted,
-                                        Map<String, UpgradeDef> defs) {
+                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack) {
         List<PendingUpgrade> completed = new ArrayList<>();
         for (PendingUpgrade p : storage.duePending(now, hosted)) {
             UpgradeDef def = defs.get(p.upgradeKey());
             if (def == null) {
-                // the track was removed from the config: drop the timer, there is no tier to apply
-                storage.deletePending(p.islandId(), p.upgradeKey());
+                unknownTrack.accept(p);
                 continue;
             }
             if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
@@ -291,6 +301,15 @@ public final class UpgradeManager {
             }
         }
         return completed;
+    }
+
+    // once per timer: a kept row comes back on every pass
+    private void reportUnknownTrack(PendingUpgrade p) {
+        if (reportedUnknown.add(pkey(p.islandId(), p.upgradeKey()))) {
+            plugin.getLogger().warning("Upgrade timer for unknown track '" + p.upgradeKey() + "' (tier "
+                    + p.targetTier() + ") on island " + p.islandId() + " is kept, not deleted: it was paid for."
+                    + " Restore the track (or fix its YAML) and it finishes; to drop it, delete the row by hand.");
+        }
     }
 
     static @Nullable Integer radiusFor(UpgradeDef def, int tier) {
@@ -316,17 +335,24 @@ public final class UpgradeManager {
 
     /**
      * Load every upgrade track from {@code upgrades/*.yml} (file name is the id) and from a legacy
-     * {@code upgrades.yml}, which is never auto-split. A folder file wins if both define the same id.
+     * {@code upgrades.yml}, which is never auto-split. A folder file wins if both define the same id. A file
+     * that doesn't parse keeps the tracks it gave last time; at startup they stay unloaded (nothing from it
+     * is for sale, and its timers are kept, see {@link #claimDue}).
      */
     public void reload() {
+        Map<String, UpgradeDef> previous = new LinkedHashMap<>(upgrades);
+        Map<String, String> previousSource = new HashMap<>(sourceOf);
         upgrades.clear();
+        sourceOf.clear();
 
         // legacy monolith first, so folder files take precedence over the same id
         File legacy = new File(plugin.getDataFolder(), "upgrades.yml");
         if (legacy.isFile()) {
-            YamlConfiguration cfg = YamlConfiguration.loadConfiguration(legacy);
-            for (String key : cfg.getKeys(false)) {
-                loadTrack(key, cfg.getConfigurationSection(key));
+            YamlConfiguration cfg = loadOrKeep(legacy, "upgrades.yml", previous, previousSource);
+            if (cfg != null) {
+                for (String key : cfg.getKeys(false)) {
+                    loadTrack(key, cfg.getConfigurationSection(key), "upgrades.yml");
+                }
             }
         }
 
@@ -341,8 +367,39 @@ public final class UpgradeManager {
         if (files != null) {
             for (File f : files) {
                 String id = f.getName().substring(0, f.getName().length() - 4);
-                loadTrack(id, YamlConfiguration.loadConfiguration(f));
+                String label = "upgrades/" + f.getName();
+                YamlConfiguration cfg = loadOrKeep(f, label, previous, previousSource);
+                if (cfg != null) {
+                    loadTrack(id, cfg, label);
+                }
             }
+        }
+    }
+
+    // The parsed file, or null when it doesn't parse: then the tracks it gave last time are put back as they
+    // were, and the error is logged.
+    private @Nullable YamlConfiguration loadOrKeep(File file, String label, Map<String, UpgradeDef> previous,
+                                                   Map<String, String> previousSource) {
+        try {
+            return YamlFiles.load(file, label);
+        } catch (YamlFiles.BadYamlException e) {
+            List<String> kept = new ArrayList<>();
+            previousSource.forEach((id, source) -> {
+                if (source.equals(label) && previous.containsKey(id)) {
+                    upgrades.put(id, previous.get(id));
+                    sourceOf.put(id, label);
+                    kept.add(id);
+                }
+            });
+            if (kept.isEmpty()) {
+                plugin.getLogger().severe("!!! " + e.getMessage());
+                plugin.getLogger().severe("!!! " + label + " is broken: its upgrade tracks are NOT loaded (not for"
+                        + " sale; running timers are kept) until the file is fixed and /is reload is run.");
+            } else {
+                plugin.getLogger().severe(e.getMessage() + ": keeping the upgrade track(s) " + kept
+                        + " already loaded until the file is fixed.");
+            }
+            return null;
         }
     }
 
@@ -351,7 +408,7 @@ public final class UpgradeManager {
             {"size", "guest-limit", "coop-slots", "generator", "minions", "sanctuary"};
 
     // sec is the file itself for a folder track, or the named section of the legacy monolith
-    private void loadTrack(String key, ConfigurationSection sec) {
+    private void loadTrack(String key, ConfigurationSection sec, String source) {
         {
             if (sec == null) {
                 return;
@@ -388,6 +445,7 @@ public final class UpgradeManager {
                     n++;
                 }
             }
+            sourceOf.put(key.toLowerCase(Locale.ROOT), source);
             upgrades.put(key.toLowerCase(Locale.ROOT),
                     new UpgradeDef(key.toLowerCase(Locale.ROOT), sec.getString("display-name", key),
                             sec.getString("icon", "grass_block"), sec.getString("description", ""), effect, tiers,

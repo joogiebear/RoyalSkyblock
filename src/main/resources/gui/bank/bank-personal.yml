@@ -128,7 +128,8 @@ buttons:
       - "&eClick to withdraw!"
     row: 4
     column: 8
-  # claim-interest when interest is ready, interest-waiting until then (same slot). %time%
+  # claim-interest when interest is ready, interest-waiting until then, interest-not-started before the
+  # first deposit (all the same slot). %time%
   claim-interest:
     item: experience_bottle name:"&a&lClaim Interest"
     lore:
@@ -141,6 +142,13 @@ buttons:
     item: clock name:"&7Interest"
     lore:
       - "&7Next interest in &f%time%&7."
+    row: 5
+    column: 2
+  interest-not-started:
+    item: clock name:"&7Interest"
+    lore:
+      - "&7Interest starts with your"
+      - "&7first deposit."
     row: 5
     column: 2
   # upgrade until the top level, then maxed (same slot).
