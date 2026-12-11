@@ -922,6 +922,10 @@ public final class ProfileManager {
         if (targetId.equals(current)) {
             return CompletableFuture.completedFuture(true);
         }
+        if (plugin.bank().moving(uuid)) {
+            // its refund or payout would land in the next profile's purse
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.bank-busy")));
+        }
 
         // read the target first: if it fails, nothing has been saved or switched yet
         ProfileData targetData;

@@ -1137,8 +1137,12 @@ public final class SqlStorage implements Storage {
 
     @Override
     public BankOutcome bankTransaction(String accountId, int startingLevel, BankMutation work) {
+        // set once an attempt has written everything and only the commit is left: an error from then on may have
+        // come after the commit landed, so the outcome is unknown rather than rolled back
+        boolean[] committing = {false};
         try {
             return bankTx.inTransaction(t -> {
+                committing[0] = false;
                 Connection c = t.connection();
                 // lock first and create only when missing: an INSERT IGNORE on an existing row takes a shared
                 // lock, and two of those both upgrading to the FOR UPDATE lock deadlock
@@ -1179,9 +1183,15 @@ public final class SqlStorage implements Storage {
                     st.setString(6, outcome.note() == null ? "" : outcome.note());
                     st.executeUpdate();
                 }
+                committing[0] = true;
                 return outcome;
             });
         } catch (SQLException e) {
+            if (committing[0]) {
+                logger.severe("Bank account " + accountId + ": the database failed while committing (" + e.getMessage()
+                        + "); the change may or may not be saved, so nothing is refunded. Check its ledger.");
+                return BankOutcome.unknown();
+            }
             if (e.getErrorCode() == MYSQL_LOCK_WAIT_TIMEOUT) {
                 logger.warning("Bank account " + accountId + " is busy on another server; refused: " + e.getMessage());
             } else {

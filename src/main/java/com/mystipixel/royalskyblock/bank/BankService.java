@@ -60,6 +60,8 @@ public final class BankService {
     // movements whose transaction ran, waiting for the main thread to finish them (Vault, audit, reply)
     private final Queue<Runnable> finishing = new ConcurrentLinkedQueue<>();
     private final AtomicInteger inFlight = new AtomicInteger();
+    // players with a deposit, withdrawal or upgrade running, and how many
+    private final Map<UUID, Integer> moving = new ConcurrentHashMap<>();
 
     public BankService(RoyalSkyblockPlugin plugin, BankLevelManager levels, VaultHook vault) {
         this.plugin = plugin;
@@ -180,6 +182,28 @@ public final class BankService {
                 + " be put back: credit it by hand.");
     }
 
+    // the database failed around the commit, so the movement may or may not be saved; nothing is refunded
+    private void unconfirmed(String id, Player purse, double amount, String type, String action) {
+        plugin.getLogger().severe("Bank " + type + " of " + money(amount) + " on account " + id + " for "
+                + purse.getName() + " (" + purse.getUniqueId() + "): the database failed while committing, so it"
+                + " is unknown whether it was saved. Nothing was refunded automatically. Check the account's ledger:"
+                + " " + action + ".");
+    }
+
+    /** Whether a deposit, withdrawal or upgrade of this player's is still running (its money may yet move). */
+    public boolean moving(UUID player) {
+        return moving.containsKey(player);
+    }
+
+    // marks the player as having money in flight until the movement finishes, so their profile can't switch
+    // under it (a refund or payout would land in the other profile's purse)
+    private <T> CompletableFuture<T> moving(Player purse, CompletableFuture<T> movement) {
+        UUID player = purse.getUniqueId();
+        moving.merge(player, 1, Integer::sum);
+        return movement.whenComplete((result, error) ->
+                moving.computeIfPresent(player, (key, count) -> count > 1 ? count - 1 : null));
+    }
+
     /** Drop a cached account, so an external change (an admin edit, a reload) is picked up at once. */
     public void invalidate(String id) {
         if (id == null) {
@@ -229,7 +253,7 @@ public final class BankService {
         }
         String note = note("account-deposit", "player", purse.getName());
         long now = Instant.now().getEpochSecond();
-        return transact(id, locked -> {
+        return moving(purse, transact(id, locked -> {
             BankLevel level = levels.effectiveLevel(locked.level());
             double credit = round(Math.min(charge, level.maxBalance() - locked.balance()));
             if (credit <= 0.0) {
@@ -244,6 +268,12 @@ public final class BankService {
             }
             return BankOutcome.write(updated, "DEPOSIT", credit, note);
         }).thenApply(outcome -> {
+            if (outcome.uncertain()) {
+                // it may have been credited: a refund on top could make the money twice
+                unconfirmed(id, purse, charge, "DEPOSIT", "the purse was charged; credit it back by hand only if"
+                        + " the ledger has no matching DEPOSIT row");
+                return result("account.deposit.unconfirmed");
+            }
             if (outcome.failed()) {
                 vault.deposit(purse, charge);
                 return result("account.deposit.refunded");
@@ -258,7 +288,7 @@ public final class BankService {
             }
             audit.deposited(id, purse.getUniqueId(), purse.getName(), outcome.amount(), outcome.account().balance());
             return null;
-        });
+        }));
     }
 
     /**
@@ -281,6 +311,10 @@ public final class BankService {
                     : BankOutcome.write(locked.withBalance(0.0), "PAYOUT", amount, note);
         });
         if (outcome.failed()) {
+            if (outcome.uncertain()) {
+                unconfirmed(id, purse, account(id).balance(), "PAYOUT", "if the ledger has a matching PAYOUT row,"
+                        + " pay it into their purse by hand");
+            }
             return -1;
         }
         if (!outcome.written()) {
@@ -316,10 +350,15 @@ public final class BankService {
         // Debit first, against the locked balance, then pay the purse: two servers withdrawing at once can't
         // both be paid from the same money. A purse that refuses gets the debit put back.
         String note = note("account-withdraw", "player", purse.getName());
-        return transact(id, locked -> locked.balance() < wanted
+        return moving(purse, transact(id, locked -> locked.balance() < wanted
                 ? BankOutcome.refuse(locked, result("account.withdraw.not-enough-money"))
                 : BankOutcome.write(locked.withBalance(round(locked.balance() - wanted)), "WITHDRAW", wanted, note))
                 .<Reason>thenCompose(outcome -> {
+                    if (outcome.uncertain()) {
+                        unconfirmed(id, purse, wanted, "WITHDRAW", "if the ledger has a matching WITHDRAW row, pay"
+                                + " it into their purse by hand");
+                        return refused("withdraw.unconfirmed");
+                    }
                     if (outcome.failed()) {
                         return refused("withdraw.reverted");
                     }
@@ -340,7 +379,7 @@ public final class BankService {
                     audit.withdrew(id, purse.getUniqueId(), purse.getName(), wanted,
                             round(outcome.account().balance() + wanted));
                     return CompletableFuture.<Reason>completedFuture(null);
-                });
+                }));
     }
 
     public CompletableFuture<Reason> upgrade(Player purse, String id) {
@@ -367,7 +406,7 @@ public final class BankService {
         List<ItemStack> taken = removeItems(purse, next.itemRequirements());
         UUID profile = plugin.profiles().getActiveProfileId(purse.getUniqueId());
         String note = note("upgrade", "level", next.name());
-        return transact(id, locked -> {
+        return moving(purse, transact(id, locked -> {
             BankLevel now = levels.getNextLevel(locked.level()).orElse(null);
             // upgraded elsewhere meanwhile: this purchase was for a level it no longer leads to
             if (now == null || now.level() != next.level()) {
@@ -375,6 +414,12 @@ public final class BankService {
             }
             return BankOutcome.write(locked.withLevel(next.level()), "UPGRADE", next.upgradeMoneyCost(), note);
         }).thenApply(outcome -> {
+            if (outcome.uncertain()) {
+                // it may have been upgraded: a refund on top would make the upgrade free
+                unconfirmed(id, purse, next.upgradeMoneyCost(), "UPGRADE", "the cost and items " + taken
+                        + " were taken; give them back by hand only if the ledger has no matching UPGRADE row");
+                return result("upgrade.unconfirmed");
+            }
             if (!outcome.written()) {
                 vault.deposit(purse, next.upgradeMoneyCost());
                 giveBack(purse, profile, taken);
@@ -383,7 +428,7 @@ public final class BankService {
             audit.upgraded(id, purse.getUniqueId(), purse.getName(), next.upgradeMoneyCost(),
                     outcome.account().balance());
             return null;
-        });
+        }));
     }
 
     // the items of a refused upgrade; whatever no longer fits is dropped at the player's feet
