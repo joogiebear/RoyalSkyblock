@@ -1,3 +1,8 @@
+## 2026.50.3 - 2026-12-11
+
+### Features
+- mayor perks for island upgrade cost and bank interest (`632b20f`)
+
 ## 2026.50.2 - 2026-12-10
 
 ### Fixes
