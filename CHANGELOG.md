@@ -1,3 +1,9 @@
+## 2026.50.2 - 2026-12-10
+
+### Fixes
+- /is profile create no longer also says a new island is being made (`dd604d3`)
+- /bank says the bank is off instead of opening an empty menu, and switching to a profile without an island says a new one is being made (`ec35f9b`)
+
 ## 2026.50.1 - 2026-12-10
 
 ### Fixes
